@@ -10,6 +10,8 @@ const { MAX_PROFILE_BYTES, safeUrl, parseProfile, exportProfile, exportProfileJs
 const { UpdateChecker, safeReleaseUrl } = require('./updates.cjs');
 const { buildDiagnosticsReport } = require('./diagnostics-export.cjs');
 const { createNetworkWatcher } = require('./network-watch.cjs');
+const { WindowsNetworkObserver } = require('./windows-network.cjs');
+const { CampusNetwork } = require('./campus-network.cjs');
 const { migrateLegacyData } = require('./legacy-data.cjs');
 
 app.setName('岚连 · CDUTYB 专版（液态玻璃版）');
@@ -30,6 +32,7 @@ let win = null;
 let tray = null;
 let service = null;
 let networkWatcher = null;
+let windowsObserver = null;
 let tooltipTimer = null;
 let updates = null;
 let updateRetry = null;
@@ -88,7 +91,7 @@ function registerIpc() {
   handle('saveSettings', async patch => {
     const previousProfile = service.settings.profileId;
     const snapshot = service.saveSettings(patch);
-    return previousProfile !== service.settings.profileId ? service.checkStatus() : snapshot;
+    return previousProfile !== service.settings.profileId ? service.checkStatus({ allowWaiting: true }) : snapshot;
   });
   handle('setAppearance', value => {
     if (value !== 'classic' && value !== 'liquid') throw new Error('界面外观设置无效。');
@@ -96,6 +99,7 @@ function registerIpc() {
     applyWindowGlass();
     return service.publish();
   });
+  handle('setAccountVisibility', value => service.setAccountVisibility(value));
   handle('saveCredentials', input => service.setCredentials(input));
   handle('completeOnboarding', input => service.completeOnboarding(input));
   handle('retryCredentials', async () => {
@@ -105,6 +109,9 @@ function registerIpc() {
   handle('connect', input => service.connect(input));
   handle('disconnect', () => service.disconnect());
   handle('checkStatus', () => service.checkStatus());
+  handle('setNetworkMode', mode => service.setNetworkMode(mode));
+  handle('rememberNetwork', () => service.rememberNetwork());
+  handle('forgetNetwork', id => service.forgetNetwork(id));
   handle('clearCredentials', () => service.clearCredentials());
   handle('removeProfile', id => service.removeProfile(id));
   handle('importProfile', async () => {
@@ -115,13 +122,41 @@ function registerIpc() {
     const text = fs.readFileSync(file, 'utf8');
     const profile = parseProfile(text);
     const discovery = profile.portalDiscovery
-      ? `自动发现入口：${profile.portalDiscovery.url}\n应用将探测当前网络的真实认证服务器，并仅向识别出且协议匹配的认证服务器提交账号和密码。\n备用认证页：${profile.homepage}\n\n`
+      ? `自动发现入口：${profile.portalDiscovery.url}\n应用将探测当前网络的真实认证服务器，并仅向识别出且协议匹配的认证服务器提交账号和密码。\n${profile.protocol === 'drcom-auto' ? '认证页也可在连接时手动填写。' : `备用认证页：${profile.homepage}`}\n\n`
       : '';
-    const endpoints = profile.protocol === 'ruijie'
-      ? `${profile.portalDiscovery ? '备用网关' : '锐捷'}发现入口：${profile.ruijie.discoveryUrl}\n${profile.portalDiscovery ? '备用网关允许的' : '允许的'}只读发现跳转来源：\n${[new URL(profile.homepage).origin, ...profile.ruijie.redirectOrigins].join('\n')}\n${profile.portalDiscovery ? '备用' : ''}认证接口：${new URL('/eportal/InterFace.do', profile.homepage).href}\n${profile.portalDiscovery ? '' : '账号和加密后的密码只提交到上述认证接口。\n'}服务名称编码：${profile.ruijie.serviceEncoding === 'percent' ? '百分号编码' : '原始文本'}`
+    let eportalLogin, eportalLogout;
+    if (profile.protocol === 'drcom-eportal') {
+      eportalLogin = new URL(profile.drcomEportal ? '/eportal/portal/login' : '/eportal/?c=Portal&a=login', profile.homepage);
+      eportalLogout = new URL(profile.drcomEportal ? '/eportal/portal/logout' : '/drcom/logout', profile.homepage);
+      if (profile.drcomEportal) {
+        eportalLogin.port = String(profile.drcomEportal.apiPort);
+        eportalLogout.port = String(profile.drcomEportal.apiPort);
+      }
+    }
+    let configuredEndpoints;
+    if (profile.protocol === 'drcom-config') {
+      const config = profile.drcomConfig;
+      const gateway = new URL('/', profile.homepage);
+      gateway.port = String(config.apiPort);
+      const loginPath = config.mode === 'web' ? '/drcom/login' : config.mode === 'legacy' ? '/eportal/' : '/eportal/portal/login';
+      const logoutPath = config.logoutMode === 'drcom' ? '/drcom/logout' : config.logoutMode === 'legacy' ? '/eportal/' : '/eportal/portal/logout';
+      configuredEndpoints = `Dr.COM 学校方案\n登录：GET ${new URL(loginPath, config.mode === 'web' ? profile.homepage : gateway).href}\n状态：GET ${new URL('/drcom/chkstatus', profile.homepage).href}\n注销：GET ${new URL(logoutPath, config.logoutMode === 'drcom' ? profile.homepage : gateway).href}\n账号格式和网络服务使用方案中声明的学校参数。操作后独立确认状态。`;
+    }
+    if (profile.protocol === 'srun') {
+      configuredEndpoints = `深澜 Srun\n${['rad_user_info', 'get_challenge', 'srun_portal'].map(path => `GET ${new URL(`/cgi-bin/${path}`, profile.homepage).href}`).join('\n')}\nAC 标识：${profile.srun.acId === 'auto' ? '从当前认证页读取' : profile.srun.acId}\n登录使用学校对应的挑战应答和密码变换，完成后独立查询会话。`;
+    }
+    if (profile.protocol === 'sangfor') {
+      configuredEndpoints = `深信服 Portal\n登录：POST ${new URL('/ac_portal/login.php', profile.homepage).href}\n状态：POST ${new URL('/homepage/info.php', profile.homepage).href}（opr=list，只读查询）\n注销：GET ${new URL('/homepage/logout', profile.homepage).href}\n登录密码使用当前时间戳进行 RC4 变换，操作后独立确认状态。可在连接页填写学校当前认证入口。`;
+    }
+    const endpoints = configuredEndpoints || (profile.protocol === 'ruijie'
+      ? `${profile.portalDiscovery ? '备用网关' : '锐捷'}发现入口：${profile.ruijie.discoveryUrl}\n${profile.portalDiscovery ? '备用网关允许的' : '允许的'}只读发现跳转来源：\n${[new URL(profile.homepage).origin, ...profile.ruijie.redirectOrigins].join('\n')}\n${profile.portalDiscovery ? '备用' : ''}认证接口：${new URL('/eportal/InterFace.do', profile.homepage).href}\n${profile.portalDiscovery ? '' : `${profile.ruijie.passwordMode === 'plain' ? '账号和密码' : '账号和加密后的密码'}只提交到上述认证接口。\n`}服务名称编码：${profile.ruijie.serviceEncoding === 'percent' ? '百分号编码' : '原始文本'}`
       : profile.protocol === 'drcom'
         ? `${profile.portalDiscovery ? '备用' : ''} Dr.COM 接口：\n${['login', 'logout', 'chkstatus'].map(name => `GET ${new URL(`/drcom/${name}`, profile.homepage).href}`).join('\n')}\n使用应用内置的 Dr.COM 请求与状态确认流程。`
-        : `请求地址（均与认证页同源）：\n${Object.entries(profile.operations).map(([name, operation]) => `${name}: ${operation.method} ${operation.url}`).join('\n')}`;
+      : profile.protocol === 'drcom-eportal'
+        ? `${profile.portalDiscovery ? '备用' : ''} Dr.COM ePortal 接口：\nGET ${eportalLogin.href}\nGET ${new URL('/drcom/chkstatus', profile.homepage).href}\nGET ${eportalLogout.href}\n${profile.drcomEportal ? `登录和注销接口仅将认证页同一主机的端口改为 ${profile.drcomEportal.apiPort}；运营商模式追加对应后缀，完整账号模式不追加。` : '使用旧版 ePortal 原始账号登录流程。'}状态确认使用认证页原端口；注销不发送账号密码。`
+      : profile.protocol === 'drcom-auto'
+        ? 'Dr.COM 自动识别：先读取当前校园门户的页面、同源脚本和只读配置，再确定认证接口、端口和账号格式。可在连接页补充认证地址、端口或前缀；无法确认配置或遇到未支持的加密方式时不提交凭据。'
+        : `请求地址（均与认证页同源）：\n${Object.entries(profile.operations).map(([name, operation]) => `${name}: ${operation.method} ${operation.url}`).join('\n')}`);
     const confirmation = await dialog.showMessageBox(win, {
       type: 'question', title: '确认导入连接方案', message: `导入「${profile.name}」？`,
       detail: `作者：${profile.author || '未填写'}\n版本：${profile.version}\n${profile.portalDiscovery ? '' : `认证页：${profile.homepage}\n\n`}${discovery}${endpoints}\n\n${profile.portalDiscovery ? '自动发现以当前校园网络的认证跳转为依据，请确认连接的是你信任的校园网络。' : '连接时，账号和密码会发送给此方案指定的认证服务器。请确认你信任该方案及其地址。'}`,
@@ -161,7 +196,11 @@ function registerIpc() {
   });
   handle('openPortal', async id => {
     const profile = service.profile(id);
-    const url = safeUrl(profile.portalDiscovery?.url ?? profile.homepage);
+    const selected = profile.id === service.settings.profileId;
+    const automaticEntry = ['drcom-auto', 'sangfor'].includes(profile.protocol) && selected
+      ? service.connection.portalUrl || service.settings.parameters.portalUrl
+      : '';
+    const url = safeUrl(automaticEntry || profile.portalDiscovery?.url || profile.homepage);
     await shell.openExternal(url.href);
   });
   handle('openUrl', async value => {
@@ -297,7 +336,7 @@ function createWindow() {
 if (!isPrimary) app.quit();
 else {
   app.on('second-instance', showWindow);
-  app.on('before-quit', () => { quitting = true; clearTimeout(updateRetry); if (tooltipTimer) { clearInterval(tooltipTimer); tooltipTimer = null; } networkWatcher?.stop(); service?.dispose(); });
+  app.on('before-quit', () => { quitting = true; clearTimeout(updateRetry); if (tooltipTimer) { clearInterval(tooltipTimer); tooltipTimer = null; } networkWatcher?.stop(); windowsObserver?.stop(); service?.dispose(); });
   app.on('window-all-closed', () => { if (!tray || quitting) app.quit(); });
   app.on('activate', showWindow);
   app.whenReady().then(() => {
@@ -305,7 +344,14 @@ else {
     updates.on('change', state => { if (win && !win.isDestroyed()) win.webContents.send('campus:update', state); });
     const settingsFile = path.join(app.getPath('userData'), 'settings.json');
     const freshInstall = !fs.existsSync(settingsFile);
+    const legacyNetworkFixture = !app.isPackaged && Boolean(process.env.CAMPUS_LINK_DATA_DIR) && process.env.CAMPUS_LINK_TEST_LEGACY_NETWORK === '1';
+    if (process.platform === 'win32' && !legacyNetworkFixture) {
+      const relative = path.join('dist', 'CampusLink.NetworkObserver.exe');
+      const observerPath = app.isPackaged ? path.join(process.resourcesPath, 'app.asar.unpacked', relative) : path.join(app.getAppPath(), relative);
+      windowsObserver = new WindowsNetworkObserver(observerPath);
+    }
     service = new CampusService({
+      network: windowsObserver ? new CampusNetwork(windowsObserver) : undefined,
       directory: app.getPath('userData'), safeStorage, version: app.getVersion(), packaged: app.isPackaged, firstRun: freshInstall,
       readAutoLaunch: () => app.isPackaged && app.getLoginItemSettings(process.platform === 'win32' ? { path: process.execPath, args: ['--autostart'] } : {}).openAtLogin,
       autoLaunch: enabled => {
@@ -337,15 +383,24 @@ else {
       lastConnectionStatus = snapshot.connection.status;
     });
     updateTray(service.snapshot());
-    networkWatcher = createNetworkWatcher({ onChange: () => { void service.onNetworkChanged().catch(() => {}); } });
-    networkWatcher.start();
+    if (windowsObserver) {
+      windowsObserver.on('change', () => { void service.onNetworkChanged().catch(() => {}); });
+      windowsObserver.on('route', () => { void service.onNetworkChanged({ routeOnly: true }).catch(() => {}); });
+      windowsObserver.start();
+    } else {
+      networkWatcher = createNetworkWatcher({ onChange: () => { void service.onNetworkChanged().catch(() => {}); } });
+      networkWatcher.start();
+    }
     tooltipTimer = setInterval(() => {
       if (!service || service.disposed || service.snapshot().connection.status !== 'connected') return;
       updateTray(service.snapshot());
     }, 30000);
     tooltipTimer?.unref?.();
     void service.initialize().catch(() => service.log('warning', '启动状态检查未完成，请点击检测网络重试。'));
-    powerMonitor.on('resume', () => { void service.refreshStatus().catch(() => {}); });
+    powerMonitor.on('resume', () => {
+      windowsObserver?.refresh();
+      void service.refreshStatus().catch(() => {});
+    });
   }).catch(() => {
     dialog.showErrorBox('岚连 · CDUTYB 专版启动失败', '无法初始化校园网连接工具，请重新安装或检查应用数据目录权限。');
     quitting = true; app.quit();

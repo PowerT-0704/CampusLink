@@ -94,6 +94,24 @@ test('a temporarily locked vault preserves ciphertext and startup preference acr
   assert.equal(locked.settings.autoConnect, true);
 });
 
+test('account display choice restores independently of the campus profile and encrypted password', t => {
+  const f = fixture(t);
+  const first = f.create();
+  first.setCredentials({ username: 'fixture-account@ct', password: 'fixture-secret' });
+  const saved = JSON.parse(fs.readFileSync(f.file));
+  delete saved.settings.accountVisibility;
+  fs.writeFileSync(f.file, JSON.stringify(saved));
+  const upgraded = f.create();
+  assert.equal(upgraded.settings.accountVisibility, 'masked');
+  assert.throws(() => upgraded.setAccountVisibility('invalid'), /显示方式无效/);
+  upgraded.setAccountVisibility('full');
+  const restarted = f.create();
+  assert.equal(restarted.settings.accountVisibility, 'full');
+  assert.equal(restarted.settings.profileId, saved.settings.profileId);
+  assert.equal(restarted.decryptPassword(), 'fixture-secret');
+  assert.equal(JSON.parse(fs.readFileSync(f.file)).credential.encrypted, saved.credential.encrypted);
+});
+
 test('manual reconnect reuses durable ciphertext when the OS vault later becomes unavailable', async t => {
   const f = fixture(t);
   const service = f.create();
@@ -223,6 +241,7 @@ test('write and rename failures retain disk, credentials, sessions and guard sta
       () => service.setCredentials({ username: 'other-account', password: 'replacement' }),
       () => service.clearCredentials(),
       () => service.setAppearance('classic'),
+      () => service.setAccountVisibility('full'),
       () => service.saveSettings({ reconnectIntervalSeconds: 30 }),
       () => service.importProfile(JSON.stringify({ ...example, id: 'another-fixture' })),
       () => service.removeProfile(example.id),

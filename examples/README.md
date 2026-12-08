@@ -6,7 +6,7 @@
 | [ruijie-campus.example.json](ruijie-campus.example.json) | 制作其他学校的锐捷 ePortal Web 方案；地址、跳转源、公钥、服务名称均需确认和替换 |
 | [ruijie-scu.example.json](ruijie-scu.example.json) | 四川大学锐捷参考配置，与内置方案使用相同协议参数，但使用可导入的外部 ID |
 
-前两项是结构示例，不能直接用于真实校园网认证。川大参考配置也未在四川大学真实网络验证；不要将其地址或密钥直接套用到其他学校。锐捷方案详细制作、抓包和编码说明见 [锐捷教程](../docs/ruijie-guide.md)。
+前两项是用于制作匹配方案的结构示例。四川大学参考配置仍需在校内验证，其他学校请填写各自的地址和公钥。详细配置见 [锐捷教程](../docs/ruijie-guide.md)。
 
 本应用只读取声明式 JSON，不运行插件 JavaScript。文件上限 64 KB，最多导入 30 个方案。方案 ID 必须唯一，外部方案不能使用 `builtin-` 前缀。应用会校验全部字段，拒绝未知字段和模板变量。
 
@@ -14,13 +14,13 @@
 
 `schemaVersion` 固定为 `1`。共有必填字段为 `id`、`name`、`version`、`homepage`、`protocol`。`description`、`author`、`timeoutMs` 可选。`timeoutMs` 默认 10000，范围为 1000 至 30000。
 
-`http` 必须配置 `operations`，`fields` 可选。`ruijie` 必须配置 `ruijie` 及含 `service` 的 `fields`，不得设置 `operations`；`service` 须有非空默认值或非空选项。`drcom` 使用应用内受控适配器，不得设置 `operations`；可以从现有 Dr.COM 方案卡片导出 JSON 后修改配置并重新导入。
+`http` 必须配置 `operations`，`fields` 可选。`ruijie` 必须配置 `ruijie` 及含 `service` 的 `fields`，不得设置 `operations`；`service` 须有非空默认值或非空选项。`drcom` / `drcom-eportal` 使用应用内相应的受控适配器，不得设置 `operations`；可以从现有 Dr.COM 方案卡片导出 JSON 后修改配置并重新导入。重庆大学示例通过 `drcomEportal` 声明新版接口和对应的认证方式。
 
 每张方案卡片都有“导出 JSON”按钮，导出完整的方案定义，不包含当前输入的账号密码或临时设备参数。内置方案会使用不带 `builtin-` 前缀的副本 ID，外部方案保留原 ID。完整导出和导入流程见 [方案指南](../docs/plugin-guide.md)。
 
 `homepage` 保存已知认证入口。HTTP 方案每个请求端点必须和它使用同一协议、主机及端口，且不跟随重定向。锐捷方案可优先从网络探测识别真实认证来源，未识别时回退 `homepage` / `ruijie.discoveryUrl`；认证只发送到识别出的 ePortal 或已知回退服务器。支持局域网 HTTP 和 HTTPS。校方只提供 HTTP 时，认证流量无法由本工具自动变成 HTTPS。
 
-顶层可选 `portalDiscovery` 仅供 `drcom` / `ruijie` 使用：`{ "url": "http://www.msftconnecttest.com/redirect" }`。两种内置方案与锐捷示例默认带有该配置；通用 HTTP 示例不使用。应用通过只读 GET 识别门户，不向探测地址或正常 MSN/Bing 跳转提交账号密码，也不把普通互联网页面当成已登录。发现缓存只复用运行期间的真实服务器来源，不持久保存临时查询串、MAC 或设备参数。
+顶层可选 `portalDiscovery` 仅供 `drcom` / `drcom-eportal` / `drcom-auto` / `drcom-config` / `ruijie` 使用：`{ "url": "http://www.msftconnecttest.com/redirect" }`。支持入口发现的内置方案和随包锐捷示例已声明该配置。应用通过只读 GET 识别门户，不向探测地址或正常 MSN/Bing 跳转提交账号密码，也不把普通互联网页面当成已登录。发现缓存只复用运行期间的真实服务器来源，不持久保存临时查询串、MAC 或设备参数。
 
 ## HTTP 请求与判断
 
@@ -47,7 +47,7 @@
 
 `discoveryUrl` 与 `homepage` 同源，省略时使用 `homepage`；`redirectOrigins` 仅填写其他允许发现的来源，如 `http://123.123.123.123`，不能带尾部斜杠、路径或参数。公钥是十六进制模数与指数。服务值使用网页原始文本，川大示例的 `percent` 模式会先对中文服务值进行百分号编码，再进行表单编码。其他学校是否使用该模式须检查真实请求。
 
-内置四川大学方案可直接在学校列表中选择，无须重复导入。已有贵州轻工职业大学 Dr.COM 默认方案保持独立。当前锐捷适配范围是网页 ePortal，不包括 802.1X、二维码/短信登录或自动处理验证码。请按 [详细教程](../docs/ruijie-guide.md) 验证对应部署，不要把本机模拟测试当成校园网实测。
+内置四川大学方案可直接在学校列表中选择，无须重复导入。贵州轻工职业大学也有独立内置方案。当前锐捷适配范围是网页 ePortal，不包括 802.1X、二维码/短信登录或自动处理验证码。请按 [详细教程](../docs/ruijie-guide.md) 验证对应部署，不要把本机模拟测试当成校园网实测。
 
 ## 贵州轻工职业大学内置方案
 
@@ -68,3 +68,11 @@ Windows 配置存放在 Electron `app.getPath('userData')` 对应的 `settings.j
 开机自启动只在 Windows 打包版中注册当前应用，不会在开发模式下注册 Electron 开发工具。自启动与启动后自动认证是两个独立开关；自动认证必须主动开启并已保存密码，启动时会先检查状态，已在线则跳过认证，状态查询失败也不盲目提交密码。关闭应用不会自动注销校园网；如需退出认证，请先点「断开」。
 
 开发者：[NingMeng123](https://github.com/65658dsf)。
+
+## 通用识别与新增高校
+
+- [drcom-auto.example.json](drcom-auto.example.json)：Dr.COM 自动识别，端口/前缀默认自动，支持填写认证页。见[范围说明](../docs/drcom-auto-guide.md)。
+- [cqu-campus.example.json](cqu-campus.example.json)：重庆大学电脑端，保留完整账号。
+- [ruijie-swu.example.json](ruijie-swu.example.json)：西南大学默认服务与动态公钥。
+
+高校方案均为 NingMeng123 独立集成，已做源码对照与本地模拟测试，校内真实登录、状态、注销仍待验收。见[接入记录](../docs/university-adapters.md)。

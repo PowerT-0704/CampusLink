@@ -22,7 +22,7 @@ test('Ruijie examples are importable and distinguish SCU settings from the gener
   assert.notEqual(example.ruijie.publicKey.modulus, scuExample.ruijie.publicKey.modulus);
   assert.equal(builtinProfiles.includes(builtinProfile), true);
   assert.equal(builtinProfiles.includes(builtinRuijieProfile), true);
-  for (const profile of [...builtinProfiles, example, scuExample]) {
+  for (const profile of [builtinProfile, builtinRuijieProfile, builtinCdutYibinProfile, example, scuExample]) {
     assert.deepEqual(profile.portalDiscovery, { url: DEFAULT_PORTAL_DISCOVERY_URL });
     assert.deepEqual(publicProfile(profile).portalDiscovery, profile.portalDiscovery);
   }
@@ -186,8 +186,11 @@ test('all built-in profiles are listed and protected, and selecting Ruijie initi
   }
   assert.equal(service.settings.profileId, 'builtin-cdut-yibin-ruijie');
   assert.deepEqual(service.settings.parameters, {});
-  assert.equal(snapshot.profiles.find(profile => profile.id === 'builtin-gzqy').archived, true);
-  assert.equal(snapshot.profiles.find(profile => profile.id === 'builtin-scu-ruijie').archived, true);
+  assert.deepEqual(snapshot.profiles.map(profile => profile.id), [
+    'builtin-gzqy', 'builtin-scu-ruijie', 'builtin-cdut-yibin-ruijie', 'builtin-cqu', 'builtin-swu-ruijie', 'builtin-drcom-auto',
+  ]);
+  assert.equal(snapshot.profiles.filter(profile => profile.archived).length, 5);
+  assert.equal(snapshot.profiles.filter(profile => profile.id !== 'builtin-cdut-yibin-ruijie').every(profile => profile.archived === true), true);
   assert.equal(snapshot.profiles.find(profile => profile.id === 'builtin-cdut-yibin-ruijie').archived, undefined);
   assert.equal(snapshot.profiles.filter(profile => profile.id !== 'builtin-cdut-yibin-ruijie').every(profile => profile.author === 'NingMeng123'), true);
   assert.equal(snapshot.profiles.find(profile => profile.id === 'builtin-cdut-yibin-ruijie').author, '岚连 · CDUTYB 专版');

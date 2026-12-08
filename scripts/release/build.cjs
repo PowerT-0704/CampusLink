@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { artifactNames, macSigning } = require('./config.cjs');
+const { buildNetworkObserver } = require('../build-network-observer.cjs');
 
 function main() {
   const [platform, arch] = process.argv.slice(2);
@@ -28,6 +29,8 @@ function main() {
       args.push('--config.forceCodeSigning=true');
     }
   } else {
+    buildNetworkObserver(root);
+    args.push('--config.asarUnpack=dist/CampusLink.NetworkObserver.exe');
     for (const key of ['CSC_LINK', 'CSC_KEY_PASSWORD', 'CSC_NAME', 'WIN_CSC_LINK', 'WIN_CSC_KEY_PASSWORD']) delete env[key];
     env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
   }

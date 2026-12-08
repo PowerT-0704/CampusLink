@@ -4,7 +4,7 @@
 
 # 岚连 Campus Link · CDUTYB 专版
 
-> v1.4.2：系统加密保存密码，重启自动恢复；完善旧凭据迁移、保存失败恢复与首次引导。
+> v1.5.0 提升 Windows 断线恢复体验，新增有线优先、独立账号卡和更及时的侧栏切页反馈。
 
 **简单连接，自在校园。**
 
@@ -15,13 +15,13 @@
 [![构建状态](https://github.com/PowerT-0704/CampusLink/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/PowerT-0704/CampusLink/actions/workflows/release.yml)
 [![GitHub Stars](https://img.shields.io/github/stars/PowerT-0704/CampusLink?style=flat-square&color=e9b44c)](https://github.com/PowerT-0704/CampusLink/stargazers)
 
-[**📥 下载 v1.4.2**](https://github.com/PowerT-0704/CampusLink/releases/tag/v1.4.2) · [**🌐 项目官网**](https://w3f7-campus-link-cdut.vercel.app/) · [**📖 专版使用指南**](docs/usage.md) · [**💬 上游问题反馈**](https://github.com/65658dsf/CampusLink/issues) · [**百度网盘🌐 直链**](https://pan.baidu.com/s/1dmoMOwaPIfFuN6KqfQs-FA?pwd=kmem)
+[**📥 下载 v1.5.0**](https://github.com/PowerT-0704/CampusLink/releases/tag/v1.5.0) · [**🌐 本地官网**](site/README.md) · [**📖 专版使用指南**](docs/usage.md) · [**💬 上游问题反馈**](https://github.com/65658dsf/CampusLink/issues) · [**百度网盘 · 历史下载**](https://pan.baidu.com/s/1dmoMOwaPIfFuN6KqfQs-FA?pwd=kmem)
 
 开发者：**[PowerT-0704](https://github.com/PowerT-0704)**
 
-<p><sub>当前版本 <strong>v1.4.2</strong> · 默认宜宾方案 · 默认液态玻璃 · Windows / macOS</sub></p>
+<p><sub>当前版本 <strong>v1.5.0</strong> · 默认宜宾方案 · 默认液态玻璃 · Windows / macOS</sub></p>
 
-基于 **[NingMeng123](https://github.com/65658dsf)** 的 Campus Link 构建；v1.4.2 增加系统加密凭据与恢复机制，默认启用「液态玻璃」外观，保留经典外观切换。
+岚连 CDUTYB 专版由 PowerT-0704 维护，默认选中宜宾校区方案。Campus Link 原作者为 **[NingMeng123](https://github.com/65658dsf)**，项目以 MIT 许可发布。
 
 </div>
 
@@ -29,19 +29,19 @@
 
 | | 能做什么 |
 | --- | --- |
-| 🔌 轻松认证 | 支持 Dr.COM、锐捷 ePortal Web 和声明式 HTTP 方案；内置方案自动发现认证入口 |
-| 🛡️ 网络守护 | 检测状态、断线重连、网络变化快速检查，托盘一键暂停或恢复 |
+| 🔌 轻松认证 | 支持 Dr.COM、锐捷 ePortal Web、深澜 Srun、深信服 Portal 和声明式 HTTP 方案 |
+| 🛡️ 网络守护 | Windows 在链路、地址或路由恢复后及时查询。插线优先走有线，拔线后才识别 Wi-Fi。已记住的校园网确认离线后可自动重连 |
 | 🧩 灵活配置 | 搜索学校方案，导入 / 导出 JSON，扩展更多校园网络 |
-| 🔐 本地凭据 | 使用系统加密保存，记住一次即可跨重启使用；也可仅在本次运行中使用，日志与诊断包不含密码或密文 |
+| 🔐 本地凭据 | 账号卡可遮罩或完整显示账号，重启恢复显示偏好。密码可使用系统加密保存，也可仅在本次运行中使用 |
 | 🖥️ 桌面常驻 | Windows / macOS 托盘、可选开机自启动、启动后自动连接与更新检查 |
 | 🔎 方便排障 | 活动日志、服务器响应详情和脱敏诊断包导出 |
-| 🪟 双外观 | 经典 / 液态玻璃一键切换：玻璃侧边栏与顶栏，Win11 22H2 以上可透视桌面 |
+| 🪟 双外观 | 经典 / 液态玻璃一键切换：先显示侧栏选中反馈，再切换正文。Win11 22H2 及以上支持系统 Acrylic 桌面透视 |
 
 <p align="center">
-  <img src="site/assets/campuslink-liquid.webp" width="960" alt="v1.4.2 默认液态玻璃外观：离线预览，成都理工大学宜宾校区方案已选中" />
+  <img src="site/assets/campuslink-liquid.webp" width="960" alt="v1.5.0 默认液态玻璃外观：离线预览，成都理工大学宜宾校区方案已选中" />
 </p>
 
-<p align="center"><sub>v1.4.2 当前界面离线展示，无真实账号与网络会话；系统 Acrylic 桌面透视以实际设备为准。在「应用设置 → 界面外观」随时切回经典。</sub></p>
+<p align="center"><sub>v1.5.0 当前界面离线展示，无真实账号与网络会话；系统 Acrylic 桌面透视以实际设备为准。在「应用设置 → 界面外观」随时切回经典。</sub></p>
 
 ## 🪟 两种外观，一键切换
 
@@ -49,17 +49,17 @@
 - **经典**：清晰的浅色界面，可随时切换；已有用户保存的外观偏好保持不变。
 - 切换入口：**应用设置 → 界面外观**。只影响外观，不改变认证、凭据存储与日志行为。
 
-<p align="center"><img src="site/assets/campuslink-classic.webp" width="640" alt="v1.4.2 经典外观离线预览：同样默认选中宜宾方案" /><br /><sub>v1.4.2 经典外观 · 离线界面展示</sub></p>
+<p align="center"><img src="site/assets/campuslink-classic.webp" width="640" alt="v1.5.0 经典外观离线预览：同样默认选中宜宾方案" /><br /><sub>v1.5.0 经典外观 · 离线界面展示</sub></p>
 
 ## 🚀 三步开始
 
-1. **安装客户端**：从 [v1.4.2 Releases](https://github.com/PowerT-0704/CampusLink/releases/tag/v1.4.2) 下载 [Windows x64](https://github.com/PowerT-0704/CampusLink/releases/download/v1.4.2/Campus-Link-Glass-Setup-1.4.2.exe)、[Intel Mac](https://github.com/PowerT-0704/CampusLink/releases/download/v1.4.2/Campus-Link-1.4.2-mac-x64.dmg) 或 [Apple Silicon Mac](https://github.com/PowerT-0704/CampusLink/releases/download/v1.4.2/Campus-Link-1.4.2-mac-arm64.dmg) 对应安装包。
-2. **确认学校方案**：先连接校园 Wi-Fi 或网线，再到“连接方案”确认学校；默认已选中成都理工大学（宜宾校区），其他学校可在列表中切换或导入。
+1. **安装客户端**：从 [v1.5.0 Releases](https://github.com/PowerT-0704/CampusLink/releases/tag/v1.5.0) 下载 [Windows x64](https://github.com/PowerT-0704/CampusLink/releases/download/v1.5.0/Campus-Link-Glass-Setup-1.5.0.exe)、[Intel Mac](https://github.com/PowerT-0704/CampusLink/releases/download/v1.5.0/Campus-Link-1.5.0-mac-x64.dmg) 或 [Apple Silicon Mac](https://github.com/PowerT-0704/CampusLink/releases/download/v1.5.0/Campus-Link-1.5.0-mac-arm64.dmg) 对应安装包。
+2. **确认学校方案**：先连接校园 Wi-Fi 或网线，再到“连接方案”确认学校；默认已选中成都理工大学（宜宾校区），其他学校可搜索或展开“更多内置方案”，也可导入对应的 JSON。
 3. **填写账号并连接**：需要认证时输入账号密码，按需开启记住密码和自动连接。首次引导也可选择仅本次使用或跳过；已在线时可通过“管理账号密码”保存凭据，不影响当前会话。
 
 默认内置**成都理工大学（宜宾校区）**方案；其他学校可[制作并导入 JSON](docs/plugin-guide.md)。具体部署仍需校内验证，锐捷支持范围为 ePortal 网页认证。
 
-> macOS 将应用拖入“应用程序”后运行。当前安装包未签名，macOS 也未公证，系统可能提示拦截；详见[安装说明](docs/usage.md#安装和首次连接)。
+> macOS 将应用拖入“应用程序”后运行。系统可能提示检查应用来源，具体签名和公证情况见 [v1.5.0 发布说明](https://github.com/PowerT-0704/CampusLink/releases/tag/v1.5.0)与[安装说明](docs/usage.md#安装和首次连接)。
 
 ## 📚 想了解更多
 
@@ -69,7 +69,7 @@
 
 ## 🌐 项目官网
 
-访问 [Vercel 项目官网](https://w3f7-campus-link-cdut.vercel.app/)。独立静态官网源码位于 [`site/`](site/README.md)，以 v1.4.2 为内容基准。本次通过静态文件部署，后续 GitHub 提交尚不会自动更新线上站点；连接 Git 提供方后可开启自动部署。下载项目后直接打开 `site/index.html`，或在项目根目录运行：
+v1.5.0 独立静态官网位于 [`site/`](site/README.md)。下载项目后可直接打开 `site/index.html`，也可在项目根目录运行以下命令预览。[历史线上展示](https://w3f7-campus-link-cdut.vercel.app/)
 
 ```powershell
 node site/preview.cjs
@@ -88,7 +88,7 @@ npm ci
 npm run dev
 ```
 
-当前工作目录包含 `#` 时，可用 `node scripts/build-acceptance.cjs` 构建验收界面，再运行 `node scripts/smoke-desktop.cjs` 和 `node scripts/smoke-credentials.cjs`。后者使用 Windows 原生加密、隔离数据和本机模拟认证，验证连续重启及断线重连不需要重新输入密码。
+当前工作目录包含 `#` 时，可用 `node scripts/build-acceptance.cjs` 构建验收界面和 Windows 网络助手，再运行 `node scripts/smoke-desktop.cjs` 和 `node scripts/smoke-credentials.cjs`。后者使用 Windows 原生加密、隔离数据和本机模拟认证，验证连续重启及断线重连不需要重新输入密码。
 
 `npm run dev:web` 预览界面；`npm test` 运行测试；`npm run build` 检查类型并构建。更多命令见[使用指南](docs/usage.md#本地开发)。文档网站源码独立维护于 [CampusLinkPages](https://github.com/65658dsf/CampusLinkPages)。
 

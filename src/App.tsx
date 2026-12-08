@@ -1,24 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowDownToLine, ArrowRight, Check, CheckCheck, ChevronDown, ChevronRight, CircleHelp, Clock3, Copy, EthernetPort, ExternalLink, Eye, EyeOff, FileJson2, GraduationCap, LayoutDashboard, LoaderCircle, LockKeyhole, Minus, Monitor, MoreHorizontal, Network, Power, Puzzle, Radio, RefreshCw, Settings2, ShieldCheck, Sparkles, Square, Terminal, Trash2, Upload, Wifi, X, FileText, KeyRound, Search, Palette } from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
+import { useCallback, useDeferredValue, useEffect, useRef, useState } from 'react';
+import { ArrowDownToLine, ArrowRight, Check, CheckCheck, ChevronDown, ChevronRight, CircleHelp, Clock3, Copy, EthernetPort, ExternalLink, Eye, EyeOff, FileJson2, GraduationCap, LoaderCircle, LockKeyhole, Minus, Monitor, MoreHorizontal, Network, Power, Puzzle, Radio, RefreshCw, ShieldCheck, Sparkles, Square, Terminal, Trash2, Upload, Wifi, X, FileText, KeyRound, Search, Palette } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { api, isPreview } from './api';
+import { SavedAccountCard } from './SavedAccountCard';
+import { GlassTopbar, Sidebar, tabs } from './Sidebar';
+import type { Tab } from './Sidebar';
 import type { LogEntry, Profile, Settings, Snapshot, UpdateState } from './types';
 import { journalEntries, maintainer, projectIntro, upstreamRepo, upstreamSite, forkRepo } from './journal';
 import { Glass } from '@samasante/liquid-glass';
 import type { GlassOptics } from '@samasante/liquid-glass';
 
-type Tab = 'overview' | 'profiles' | 'logs' | 'settings' | 'journal';
-const tabs: { id: Tab; label: string; icon: LucideIcon }[] = [
-  { id: 'overview', label: '连接概览', icon: LayoutDashboard },
-  { id: 'profiles', label: '连接方案', icon: Puzzle },
-  { id: 'logs', label: '活动日志', icon: Terminal },
-  { id: 'settings', label: '应用设置', icon: Settings2 },
-  { id: 'journal', label: '开发日志', icon: FileText },
-];
 const statusLabels = { idle: '等待连接', checking: '正在检测', connecting: '正在连接', connected: '已登录校园网', disconnecting: '正在注销', error: '连接需要处理' };
 const levelLabels = { info: '信息', success: '成功', warning: '提醒', error: '错误' };
-const protocolLabels: Record<string, string> = { drcom: 'Dr.COM 认证', http: 'HTTP 认证', ruijie: '锐捷 ePortal 认证' };
+const protocolLabels: Record<string, string> = { drcom: 'Dr.COM 认证', http: 'HTTP 认证', ruijie: '锐捷 ePortal 认证', 'drcom-eportal': 'Dr.COM ePortal 认证', 'drcom-auto': 'Dr.COM 自动识别', 'drcom-config': 'Dr.COM 学校方案', srun: '深澜 Srun 认证', sangfor: '深信服 Portal 认证' };
 const protocolLabel = (protocol?: string) => protocolLabels[protocol ?? ''] ?? protocol ?? '未知协议';
 const portalOrigin = (value?: string) => {
   try { const url = new URL(value ?? ''); return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.origin : ''; }
@@ -28,10 +22,7 @@ const timeLabel = (value: string) => new Date(value).toLocaleTimeString('zh-CN',
 const dateTimeLabel = (value?: string) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '';
 const errorMessage = (error: unknown) => error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(error);
 const updateLabels = { idle: '尚未检查', checking: '正在检查', 'up-to-date': '已是最新版本', available: '发现新版本', error: '检查未完成' };
-const GLASS_OPTICS: Partial<GlassOptics> = { strength: 0.18, depth: 0.7, curvature: 0.2, dispersion: 0.1, bend: 0.5, bendWidth: 0.16, sheen: 0.55, sheenAngle: 160, frost: 10 };
-const SWITCH_OPTICS: Partial<GlassOptics> = { strength: 0.6, depth: 0.3, curvature: 0.9, dispersion: 0.25, bend: 0.7, bendWidth: 0.3, sheen: 0.9, sheenAngle: 120, frost: 2 };
-// 顶栏是超宽超薄的镜片：折射位移按盒子尺寸比例放大，必须用极低的 strength，避免把下方内容"吸"进玻璃里形成拖影。
-const TOPBAR_OPTICS: Partial<GlassOptics> = { strength: 0.005, depth: 0.6, curvature: 0.15, dispersion: 0, bend: 0.4, bendWidth: 0.16, sheen: 0.55, sheenAngle: 160, frost: 10, specular: 0 };
+const SWITCH_OPTICS: Partial<GlassOptics> = { strength: 0.6, depth: 0.3, curvature: 0.9, dispersion: 0.25, bend: 0.5, bendWidth: 0.16, sheen: 0.9, sheenAngle: 120, frost: 2 };
 
 function AppearanceSlider({ value, disabled, onChange }: { value: 'classic' | 'liquid'; disabled?: boolean; onChange: (value: 'classic' | 'liquid') => void }) {
   const liquid = value === 'liquid';
@@ -45,7 +36,7 @@ function Toggle({ checked, onChange, disabled, label }: { checked: boolean; onCh
   return <button className={`toggle ${checked ? 'on' : ''}`} type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} onClick={() => onChange(!checked)}><span /></button>;
 }
 
-function Modal({ titleId, children, onClose, small = false, busy = false, error }: { titleId: string; children: ReactNode; onClose: () => void; small?: boolean; busy?: boolean; error?: string }) {
+function Modal({ titleId, children, onClose, small = false, busy = false, error, className = '' }: { titleId: string; children: ReactNode; onClose: () => void; small?: boolean; busy?: boolean; error?: string; className?: string }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -53,7 +44,7 @@ function Modal({ titleId, children, onClose, small = false, busy = false, error 
     dialog?.showModal();
     return () => { dialog?.close(); if (previousFocus?.isConnected) previousFocus.focus(); };
   }, []);
-  return <dialog ref={dialogRef} className={`modal ${small ? 'small-modal' : ''}`} aria-modal="true" aria-labelledby={titleId} aria-busy={busy} onCancel={event => { event.preventDefault(); if (!busy) onClose(); }} onClick={event => {
+  return <dialog ref={dialogRef} className={`modal${small ? ' small-modal' : ''}${className ? ` ${className}` : ''}`} aria-modal="true" aria-labelledby={titleId} aria-busy={busy} onCancel={event => { event.preventDefault(); if (!busy) onClose(); }} onClick={event => {
     if (busy || event.target !== event.currentTarget) return;
     const bounds = event.currentTarget.getBoundingClientRect();
     if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) onClose();
@@ -149,7 +140,8 @@ function UpdateDialog({ release, onClose }: { release: UpdateState; onClose: () 
 
 export default function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [tab, setTab] = useState<Tab>('overview');
+  const [selectedTab, setTab] = useState<Tab>('overview');
+  const tab = useDeferredValue(selectedTab);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(false);
@@ -159,6 +151,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{ message: string; error: boolean } | null>(null);
   const [help, setHelp] = useState(false);
+  const openHelp = useCallback(() => setHelp(true), []);
   const [logFilter, setLogFilter] = useState('all');
   const [removeId, setRemoveId] = useState<string | null>(null);
   const [inspectedLog, setInspectedLog] = useState<LogEntry | null>(null);
@@ -167,6 +160,7 @@ export default function App() {
   const [profileSearch, setProfileSearch] = useState('');
   const [manageOpen, setManageOpen] = useState(false);
   const [manageUsername, setManageUsername] = useState('');
+  const [manageEditingUsername, setManageEditingUsername] = useState(false);
   const [managePassword, setManagePassword] = useState('');
   const [manageShowPassword, setManageShowPassword] = useState(false);
   const [manageRemember, setManageRemember] = useState(true);
@@ -184,9 +178,6 @@ export default function App() {
   const checkUpdatePending = useRef(false);
   const exportPending = useRef(false);
   const [switchFx, setSwitchFx] = useState('');
-  const [navGlider, setNavGlider] = useState<{ top: number; height: number; animated: boolean } | null>(null);
-  const navRef = useRef<HTMLElement | null>(null);
-  const navItemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const switchFxTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
@@ -225,19 +216,6 @@ export default function App() {
   useEffect(() => {
     if (snapshot) setUsername(snapshot.settings.username);
   }, [snapshot?.settings.username]);
-  useLayoutEffect(() => {
-    const measure = () => {
-      const item = navItemRefs.current[tab];
-      if (!item) return;
-      setNavGlider(prev => {
-        const next = { top: item.offsetTop, height: item.offsetHeight, animated: prev !== null };
-        return prev && prev.top === next.top && prev.height === next.height && prev.animated === next.animated ? prev : next;
-      });
-    };
-    measure();
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
-  }, [tab, snapshot?.settings.appearance, snapshot?.profiles.length]);
   useEffect(() => () => { if (switchFxTimer.current) window.clearTimeout(switchFxTimer.current); }, []);
 
   async function action<T>(work: () => Promise<T>, success?: string): Promise<T | undefined> {
@@ -263,6 +241,7 @@ export default function App() {
   function openManager() {
     if (!snapshot?.profiles.some(item => item.id === profileId)) { setTab('profiles'); return; }
     setManageUsername(snapshot?.settings.username ?? '');
+    setManageEditingUsername(!snapshot?.settings.username);
     setManagePassword('');
     setManageShowPassword(false);
     setManageRemember(Boolean(snapshot?.settings.rememberPassword || snapshot?.app.secureStorage));
@@ -271,7 +250,14 @@ export default function App() {
   }
   function closeManager() {
     if (busy) return;
-    setManageOpen(false); setManagePassword(''); setManageShowPassword(false);
+    setManageOpen(false); setManageUsername(''); setManageEditingUsername(false); setManagePassword(''); setManageShowPassword(false);
+  }
+  async function toggleAccountVisibility() {
+    if (busy || !snapshot) return;
+    setToast(null);
+    const next = snapshot.settings.accountVisibility === 'full' ? 'masked' : 'full';
+    const result = await action(() => api.setAccountVisibility(next));
+    if (result) setSnapshot(result);
   }
   async function closeWelcome() {
     if (busy) return;
@@ -283,11 +269,14 @@ export default function App() {
     if (result) { setSnapshot(result); setRemember(result.settings.rememberPassword); }
   }
   async function saveManagedCredentials() {
-    if (!snapshot?.profiles.some(item => item.id === profileId)) { setTab('profiles'); setManageOpen(false); return; }
+    if (!snapshot?.profiles.some(item => item.id === profileId)) { setTab('profiles'); closeManager(); return; }
     if (!manageUsername.trim()) { setToast({ message: '请填写校园网账号。', error: true }); return; }
     if (!managePassword) { setToast({ message: '请填写校园网密码。', error: true }); return; }
     const result = await action(() => api.saveCredentials({ username: manageUsername.trim(), password: managePassword, rememberPassword: manageRemember }));
-    if (result) { setSnapshot(result); setUsername(result.settings.username); setRemember(result.settings.rememberPassword); setPassword(''); setManageOpen(false); setManagePassword(''); setManageShowPassword(false); setToast({ message: result.credentialStatus.storage === 'encrypted' ? '密码已由系统加密保存，重启后仍可使用。' : '密码仅在本次运行中使用。', error: false }); }
+    if (result) {
+      setSnapshot(result); setUsername(result.settings.username); setRemember(result.settings.rememberPassword); setPassword(''); closeManager();
+      setToast({ message: result.credentialStatus.storage === 'encrypted' ? '密码已由系统加密保存，重启后仍可使用。' : '密码仅在本次运行中使用。', error: false });
+    }
   }
   async function saveWelcome() {
     const seconds = Number(welcomeInterval.trim());
@@ -356,50 +345,76 @@ export default function App() {
   const archivedProfiles = snapshot.profiles.filter(item => item.archived);
   const renderProfileCard = (item: Profile) => (<article className={`card profile-card ${item.id === profileId ? 'selected' : ''}`} key={item.id}><div className="profile-card-header"><span className="profile-emblem"><GraduationCap size={26} /></span><span className={`badge ${item.builtin ? 'subtle' : 'neutral'}`}>{item.builtin ? '应用内置' : '外部导入'}</span></div><h2>{item.name}</h2><p className="profile-description">{item.description}</p><dl className="profile-details"><div><dt>认证协议</dt><dd>{protocolLabel(item.protocol)}</dd></div><div><dt>方案版本</dt><dd>v{item.version}</dd></div><div><dt>认证入口</dt><dd title={item.portalDiscovery?.url ?? item.homepage}>{item.portalDiscovery ? '自动发现' : item.homepage}</dd></div>{item.portalDiscovery && <><div><dt>发现地址</dt><dd title={item.portalDiscovery.url}>{item.portalDiscovery.url}</dd></div><div><dt>备用认证页</dt><dd title={item.homepage}>{item.homepage}</dd></div></>}</dl><div className="profile-actions"><button className={`button small ${item.id === profileId ? 'selected-button' : 'secondary'}`} disabled={inProgress || canDisconnect || item.id === profileId} onClick={() => void selectProfile(item.id)}>{item.id === profileId ? <><CheckCheck size={16} />当前使用</> : '使用此方案'}</button><div className="profile-tools"><button type="button" className="button secondary small profile-export" title={`导出${item.name}方案 JSON`} aria-label={`导出${item.name}方案 JSON`} disabled={busy} onClick={() => void exportProfile(item.id)}><ArrowDownToLine size={14} />导出 JSON</button><button className="icon-button" title="打开认证页" aria-label={`打开${item.name}认证页`} disabled={inProgress || !profile} onClick={() => void action(() => api.openPortal(item.id))}><ExternalLink size={17} /></button>{!item.builtin && <button className="icon-button danger-icon" disabled={inProgress || canDisconnect} title="删除方案" aria-label={`删除${item.name}方案`} onClick={() => setRemoveId(item.id)}><Trash2 size={17} /></button>}</div></div></article>);
   const credentialSummary = snapshot.credentialStatus.message || (snapshot.credentialStatus.storage === 'encrypted' ? '密码已由系统加密保存，重启后可继续使用。' : snapshot.credentialStatus.storage === 'session' ? '密码仅在本次运行中使用；勾选记住密码后可在重启后继续使用。' : '尚未保存密码。选择记住密码后，由系统加密保存。');
+  const accountCardProps = {
+    username: snapshot.settings.username,
+    profileName: snapshot.profiles.find(item => item.id === snapshot.settings.profileId)?.name,
+    credential: snapshot.credentialStatus,
+    visibility: snapshot.settings.accountVisibility,
+    onToggleVisibility: () => void toggleAccountVisibility(),
+    disabled: busy,
+  };
   const state = snapshot.connection.status;
   const connected = state === 'connected';
   const detectedPortalOrigin = portalOrigin(snapshot.connection.portalUrl);
   const canDisconnect = connected || Boolean(snapshot.connection.canDisconnect);
   const inProgress = busy || Boolean(snapshot.connection.refreshing) || ['checking', 'connecting', 'disconnecting'].includes(state);
+  async function checkNetwork() {
+    await action(async () => {
+      const supportsManualPortal = profile?.protocol === 'drcom-auto' || profile?.protocol === 'sangfor';
+      const savedParameters = snapshot?.settings.parameters;
+      if (!isPreview && !canDisconnect && supportsManualPortal && Object.entries(parameters).some(([key, value]) => value !== savedParameters?.[key])) {
+        const saved = await api.saveSettings({ parameters });
+        setSnapshot(saved);
+        setParameters(saved.settings.parameters);
+      }
+      setSnapshot(await api.checkStatus());
+    });
+  }
   const activeTab = tabs.find(item => item.id === tab)!;
   const filteredLogs = snapshot.logs.filter(entry => logFilter === 'all' || entry.level === logFilter);
   const recentLogs = snapshot.logs.slice(0, 3);
   const isMac = snapshot.app.platform === 'darwin';
   const platformName = isMac ? 'macOS' : snapshot.app.platform === 'win32' ? 'Windows' : '桌面';
   const autoLaunchDescription = isMac ? '登录系统时启动岚连' : snapshot.app.platform === 'win32' ? '进入 Windows 时启动岚连' : '登录系统时启动岚连';
-  const guardActive = !isPreview && snapshot.settings.autoReconnect && snapshot.connection.monitoring && !snapshot.connection.reconnectPaused;
+  const network = snapshot.network;
+  const linkLabel = network?.wireConnected ? '有线网络已接入' : '';
+  const connectionMedium = [linkLabel, snapshot.connection.ip].filter(Boolean).join(' · ') || 'Wi-Fi / 有线网络';
+  const networkStateLabels = {
+    candidate: '疑似校园网',
+    remembered: '已记住校园网',
+    unavailable: '等待 Windows 确认网线接入状态',
+    paused: '等待已记住的校园网',
+    wired: '当前使用有线网络',
+    'wired-route': '等待有线认证路由',
+    'wired-required': '等待接入有线网络',
+    'wireless-blocked': '请拔下网线后使用仅无线模式',
+  };
+  const networkStateLabel = network ? networkStateLabels[network.state] : '';
+  const guardActive = !isPreview && snapshot.settings.autoReconnect && snapshot.connection.monitoring && !snapshot.connection.reconnectPaused && (!network || network.state === 'remembered');
+  const rememberNetwork = () => void action(async () => setSnapshot(await api.rememberNetwork()), '已记住此校园网。');
   const guardPaused = !isPreview && snapshot.settings.autoReconnect && snapshot.connection.reconnectPaused;
-  const guardLabel = isPreview ? '界面预览' : !snapshot.settings.autoReconnect ? '已关闭' : guardPaused ? '已暂停' : guardActive ? '守护中' : '等待认证';
-  const guardSummary = !profile ? '请先前往连接方案选择学校，完成配置后即可连接和检测。' : isPreview ? '浏览器仅预览设置，网络守护请使用桌面客户端。' : !snapshot.settings.autoReconnect ? '自动重连已关闭，可随时手动检测或连接。' : guardPaused ? '守护已暂停（手动注销或托盘暂停）；再次连接成功或恢复守护后继续。' : guardActive ? `每 ${snapshot.settings.reconnectIntervalSeconds} 秒检查，确认断线时尝试重连；无可用凭据时提示手动连接。` : connected ? '当前已在线，等待网络守护开始；无可用凭据时需手动连接。' : `自动重连已开启，等待首次成功认证；检测间隔 ${snapshot.settings.reconnectIntervalSeconds} 秒。`;
+  const guardLabel = isPreview ? '界面预览' : !snapshot.settings.autoReconnect ? '已关闭' : guardPaused ? '已暂停' : guardActive ? '守护中' : network && network.state !== 'remembered' ? networkStateLabel : '等待认证';
+  const guardSummary = network && snapshot.settings.autoReconnect && !guardPaused && network.state !== 'remembered'
+    ? network.state === 'candidate' ? '检测到疑似校园网。手动确认已认证后，可记住此网络。'
+      : network.state === 'wired' ? '可通过有线检测或连接。手动确认已认证后，可记住此网络。'
+      : network.state === 'paused' ? '当前网络未加入守护。回到已记住的校园网后会恢复检测。'
+      : networkStateLabel
+    : !profile ? '请先前往连接方案选择学校，完成配置后即可连接和检测。' : isPreview ? '浏览器仅预览设置，网络守护请使用桌面客户端。' : !snapshot.settings.autoReconnect ? '自动重连已关闭，可随时手动检测或连接。' : guardPaused ? '守护已暂停（手动注销或托盘暂停）；再次连接成功或恢复守护后继续。' : guardActive ? `每 ${snapshot.settings.reconnectIntervalSeconds} 秒检查，确认断线时尝试重连；无可用凭据时提示手动连接。` : connected ? '当前已在线，等待网络守护开始；无可用凭据时需手动连接。' : `自动重连已开启，等待首次成功认证；检测间隔 ${snapshot.settings.reconnectIntervalSeconds} 秒。`;
 
   const liquidGlass = snapshot.settings.appearance === 'liquid';
   const glassHint = liquidGlass ? (snapshot.app.windowGlass ? '，并透视到桌面' : snapshot.app.platform === 'win32' ? '；当前系统不支持桌面透视，已使用应用内玻璃' : '') : '';
-  const sidebarContent = <>
-    <div className="brand"><div className="brand-icon"><Wifi size={25} strokeWidth={2.4} /></div><div><strong>岚连<span className="brand-period">·</span></strong><span className="brand-en">CDUTYB 专版</span></div></div>
-    <div className="workspace-label">你的校园网络空间</div>
-    <nav aria-label="主导航" ref={navRef}>{navGlider && <span className={`nav-glider ${navGlider.animated ? 'animated' : ''}`} aria-hidden="true" style={{ transform: `translateY(${navGlider.top}px)`, height: navGlider.height }} />}{tabs.map(item => <button key={item.id} ref={el => { navItemRefs.current[item.id] = el; }} className={`nav-item ${tab === item.id ? 'active' : ''}`} onClick={() => setTab(item.id)}><item.icon size={19} strokeWidth={1.8} /><span>{item.label}</span>{item.id === 'profiles' && <span className="nav-count">{snapshot.profiles.length}</span>}</button>)}</nav>
-    <div className="sidebar-bottom">
-      <div className="sidebar-note"><span className="tiny-orbit"><Sparkles size={18} /></span><strong>连接，从简单开始</strong><p>少一点等待<br />多一点校园的精彩。</p><span className="note-line" /></div>
-      <button className="help-link" onClick={() => setHelp(true)}><CircleHelp size={17} />使用帮助<ExternalLink size={13} /></button>
-      <div className="sidebar-version"><span className="version-dot" />Campus Link <span>v{snapshot.app.version}</span></div>
-    </div>
-  </>;
   const settingsAppearanceCard = <section className="card settings-card" aria-labelledby="appearance-title">
     <div className="card-heading"><div className="section-title"><span className="icon-tile"><Palette size={20} /></span><div><h2 id="appearance-title">界面外观</h2><p>经典保持熟悉，液态玻璃带来全新质感</p></div></div><span className={`badge ${liquidGlass ? 'subtle' : 'neutral'}`}>{liquidGlass ? '液态玻璃' : '经典'}</span></div>
     <div className="settings-row"><div><strong>界面风格</strong><p>默认经典界面；切换到液态玻璃后，侧边栏变为可折射的玻璃面板{glassHint}。</p></div><AppearanceSlider value={snapshot.settings.appearance} disabled={busy} onChange={value => void changeAppearance(value)} /></div>
   </section>;
   return <div className={`app-shell${switchFx ? ` ${switchFx}` : ''}`}>
-    <aside className="sidebar">
-      {liquidGlass
-        ? <Glass className="lg-panel" optics={GLASS_OPTICS}><div className="lg-panel-inner">{sidebarContent}</div></Glass>
-        : sidebarContent}
-    </aside>
+    <Sidebar tab={selectedTab} liquid={liquidGlass} profileCount={snapshot.profiles.length} version={snapshot.app.version} onSelect={setTab} onHelp={openHelp} />
 
     <div className="main-shell">
-      {liquidGlass && <Glass className="lg-topbar" optics={TOPBAR_OPTICS}><span /></Glass>}
+      {liquidGlass && <GlassTopbar />}
       <header className="titlebar"><div className="breadcrumb"><span>工作空间</span><ChevronRight size={13} /><strong>{activeTab.label}</strong></div><div className="titlebar-right"><span className={`system-status ${connected ? 'is-online' : ''}`}><span />{isPreview ? '浏览器预览' : `${platformName} 客户端`}</span><span className="titlebar-separator" /><div className="window-controls"><button title="最小化" aria-label="最小化" onClick={() => void api.windowAction('minimize')}><Minus size={15} /></button><button title="最大化或还原" aria-label="最大化或还原" onClick={() => void api.windowAction('maximize')}><Square size={12} /></button><button className="window-close" title="关闭窗口" aria-label="关闭窗口" onClick={() => void api.windowAction('close')}><X size={16} /></button></div></div></header>
       <main>
-        <div className="page-heading"><div><div className="eyebrow">{tab === 'overview' ? 'STAY CONNECTED. STAY INSPIRED.' : tab === 'profiles' ? 'A CONNECTION FOR EVERY CAMPUS.' : tab === 'logs' ? 'EVERY CONNECTION, IN SIGHT.' : tab === 'journal' ? 'THE JOURNEY SO FAR.' : 'MAKE YOURSELF AT HOME.'}</div><h1>{tab === 'overview' ? '校园生活，即刻在线' : activeTab.label}<span className="heading-dot">.</span></h1><p>{tab === 'overview' ? '让连接更轻松，把时间留给热爱的事。' : tab === 'profiles' ? '一份轻巧的配置，连接更多校园。' : tab === 'logs' ? '查看认证与应用事件，快速定位连接问题。' : tab === 'journal' ? '版本记录、项目介绍与开发署名。' : '按你的习惯，安排每一次连接。'}</p></div><div className="heading-actions">{tab === 'overview' ? <button className="button secondary small" disabled={inProgress || !profile} onClick={() => void action(async () => setSnapshot(await api.checkStatus()))}><RefreshCw size={15} className={state === 'checking' || snapshot.connection.refreshing ? 'spin' : ''} />检测网络</button> : tab === 'profiles' ? <button className="button primary small" disabled={inProgress} onClick={() => void importProfile()}><Upload size={16} />导入连接方案</button> : <span className="heading-symbol"><activeTab.icon size={25} strokeWidth={1.5} /></span>}</div></div>
+        <div className="page-heading"><div><div className="eyebrow">{tab === 'overview' ? 'STAY CONNECTED. STAY INSPIRED.' : tab === 'profiles' ? 'A CONNECTION FOR EVERY CAMPUS.' : tab === 'logs' ? 'EVERY CONNECTION, IN SIGHT.' : tab === 'journal' ? 'THE JOURNEY SO FAR.' : 'MAKE YOURSELF AT HOME.'}</div><h1>{tab === 'overview' ? '校园生活，即刻在线' : activeTab.label}<span className="heading-dot">.</span></h1><p>{tab === 'overview' ? '让连接更轻松，把时间留给热爱的事。' : tab === 'profiles' ? '一份轻巧的配置，连接更多校园。' : tab === 'logs' ? '查看认证与应用事件，快速定位连接问题。' : tab === 'journal' ? '版本记录、项目介绍与开发署名。' : '按你的习惯，安排每一次连接。'}</p></div><div className="heading-actions">{tab === 'overview' ? <button className="button secondary small" disabled={inProgress || !profile} onClick={() => void checkNetwork()}><RefreshCw size={15} className={state === 'checking' || snapshot.connection.refreshing ? 'spin' : ''} />检测网络</button> : tab === 'profiles' ? <button className="button primary small" disabled={inProgress} onClick={() => void importProfile()}><Upload size={16} />导入连接方案</button> : <span className="heading-symbol"><activeTab.icon size={25} strokeWidth={1.5} /></span>}</div></div>
 
         {isPreview && <div className="preview-notice"><Monitor size={15} /><span>正在预览界面 · 网络认证、密码保存与开机自启动请在桌面客户端中使用。</span></div>}
 
@@ -409,7 +424,7 @@ export default function App() {
 
         {tab === 'overview' && <>
           <section className={`connection-banner ${connected ? 'connected' : ''}`} aria-label="网络状态">
-            <div className="banner-content"><div className="badge status-badge"><span className={`status-dot ${inProgress ? 'pulse' : ''}`} />{statusLabels[state]}</div><h2>{connected ? '已就绪，探索更大的世界' : state === 'error' ? '别着急，再检查一下连接' : state === 'checking' ? '正在检查校园网登录状态' : state === 'disconnecting' ? '正在注销校园网' : state === 'connecting' ? '正在为你建立连接' : '下一站，畅快的校园生活'}</h2><p>{snapshot.connection.message || '连接校园网络后，使用你的账号完成认证。'}</p><div className="banner-meta"><span><ShieldCheck size={14} />本地管理 · 安心连接</span><i /><span><EthernetPort size={14} />{snapshot.connection.ip ?? 'Wi-Fi / 有线网络'}</span></div></div><SignalArtwork connected={connected} />
+            <div className="banner-content"><div className="badge status-badge"><span className={`status-dot ${inProgress ? 'pulse' : ''}`} />{statusLabels[state]}</div><h2>{connected ? '已就绪，探索更大的世界' : state === 'error' ? '别着急，再检查一下连接' : state === 'checking' ? '正在检查校园网登录状态' : state === 'disconnecting' ? '正在注销校园网' : state === 'connecting' ? '正在为你建立连接' : '下一站，畅快的校园生活'}</h2><p>{snapshot.connection.message || '连接校园网络后，使用你的账号完成认证。'}</p><div className="banner-meta"><span><ShieldCheck size={14} />本地管理 · 安心连接</span><i /><span><EthernetPort size={14} />{connectionMedium}</span></div></div><SignalArtwork connected={connected} />
           </section>
 
           <div className="overview-grid">
@@ -425,7 +440,7 @@ export default function App() {
               <form onSubmit={event => { event.preventDefault(); void connect(); }}>
                 <label className="field-label" htmlFor="profile">连接方案</label><div className="select-wrapper school-select"><GraduationCap size={18} /><select id="profile" value={profileId} disabled={inProgress || canDisconnect} onChange={event => void selectProfile(event.target.value)}><option value="" disabled>请先选择连接方案</option>{snapshot.profiles.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select><ChevronDown size={16} /></div>
                 <div className="input-row"><div><label className="field-label" htmlFor="username">校园网账号</label><input id="username" name="username" autoComplete="username" value={username} disabled={inProgress || canDisconnect} onChange={event => setUsername(event.target.value)} placeholder="请输入学号 / 认证账号" maxLength={200} /></div><div><label className="field-label" htmlFor="password">登录密码</label><div className="password-input"><input id="password" name="password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" value={password} disabled={inProgress || canDisconnect} onChange={event => setPassword(event.target.value)} placeholder={snapshot.credentialStatus.needsRetry && !snapshot.credentialStatus.available ? '已保存，等待重新读取' : snapshot.credentialStatus.available && username === snapshot.settings.username ? '密码可用，留空使用' : '请输入校园网密码'} maxLength={1024} /><button type="button" aria-label={showPassword ? '隐藏密码' : '显示密码'} onClick={() => setShowPassword(!showPassword)}>{showPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></div></div>
-                {(profile?.fields ?? []).length > 0 && <div className="profile-fields">{profile?.fields?.map(field => <div key={field.key}><label className="field-label" htmlFor={`param-${field.key}`}>{field.label}</label>{field.options ? <div className="select-wrapper"><select id={`param-${field.key}`} value={parameters[field.key] ?? field.default ?? ''} disabled={inProgress || canDisconnect} onChange={event => setParameters({ ...parameters, [field.key]: event.target.value })}>{field.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select><ChevronDown size={15} /></div> : <input id={`param-${field.key}`} value={parameters[field.key] ?? field.default ?? ''} disabled={inProgress || canDisconnect} onChange={event => setParameters({ ...parameters, [field.key]: event.target.value })} placeholder={field.placeholder} maxLength={200} />}</div>)}</div>}
+                {(profile?.fields ?? []).length > 0 && <div className="profile-fields">{profile?.fields?.map(field => <div key={field.key}><label className="field-label" htmlFor={`param-${field.key}`}>{field.label}</label>{field.options ? <div className="select-wrapper"><select id={`param-${field.key}`} value={parameters[field.key] ?? field.default ?? ''} disabled={inProgress || canDisconnect} onChange={event => setParameters({ ...parameters, [field.key]: event.target.value })}>{field.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select><ChevronDown size={15} /></div> : <input id={`param-${field.key}`} value={parameters[field.key] ?? field.default ?? ''} disabled={inProgress || canDisconnect} onChange={event => setParameters({ ...parameters, [field.key]: event.target.value })} placeholder={field.placeholder} maxLength={field.key === 'portalUrl' ? 500 : 200} />}</div>)}</div>}
                 <div className="form-options"><label className="checkbox-label"><input type="checkbox" checked={remember} disabled={inProgress || canDisconnect} onChange={event => { const checked = event.target.checked; setRemember(checked); if (!checked && snapshot.settings.rememberPassword) void updateSettings({ rememberPassword: false, autoConnect: false }); }} />记住密码<LockKeyhole size={12} /></label><button type="button" className="text-button" disabled={inProgress || !profile} onClick={() => void action(() => api.openPortal(profileId))}>打开认证页<ExternalLink size={12} /></button></div>
                 <button type="submit" className="button primary connect-button" disabled={inProgress}>{inProgress ? <LoaderCircle size={18} className="spin" /> : <Wifi size={19} />}{state === 'connecting' ? '正在连接…' : '连接校园网'}<ArrowRight size={17} /></button>
                 <div className="form-footnote"><ShieldCheck size={13} />{isPreview ? '桌面客户端支持本地保存账号密码' : credentialSummary}</div>
@@ -435,7 +450,7 @@ export default function App() {
             </section>
 
             <aside className="overview-side">
-              <section className="card quick-card"><div className="compact-heading"><h2><Sparkles size={17} />连接偏好</h2><button title="更多设置" aria-label="更多设置" className="icon-button" onClick={() => setTab('settings')}><MoreHorizontal size={18} /></button></div><div className="quick-setting"><div><strong>开机自启动</strong><p>{autoLaunchDescription}</p></div><Toggle label="开机自启动" checked={snapshot.settings.autoLaunch} onChange={value => void updateSettings({ autoLaunch: value })} disabled={inProgress} /></div><div className="quick-setting"><div><strong>启动后自动连接</strong><p>使用已保存的账号认证</p></div><Toggle label="启动后自动连接" checked={snapshot.settings.autoConnect} onChange={value => void updateSettings({ autoConnect: value })} disabled={inProgress || !profile} /></div><div className="quick-setting"><div><strong>断线自动重连</strong><p>成功连接后定期检测，确认断线时尝试恢复</p></div><Toggle label="断线自动重连" checked={snapshot.settings.autoReconnect} onChange={value => void updateSettings({ autoReconnect: value })} disabled={inProgress} /></div><div className={`preference-tip guard-tip ${guardActive ? 'active' : guardPaused ? 'paused' : ''}`}><span /><p>{guardSummary}</p></div></section>
+              <section className="card quick-card"><div className="compact-heading"><h2><Sparkles size={17} />连接偏好</h2><button title="更多设置" aria-label="更多设置" className="icon-button" onClick={() => setTab('settings')}><MoreHorizontal size={18} /></button></div><div className="quick-setting"><div><strong>开机自启动</strong><p>{autoLaunchDescription}</p></div><Toggle label="开机自启动" checked={snapshot.settings.autoLaunch} onChange={value => void updateSettings({ autoLaunch: value })} disabled={inProgress} /></div><div className="quick-setting"><div><strong>启动后自动连接</strong><p>使用已保存的账号认证</p></div><Toggle label="启动后自动连接" checked={snapshot.settings.autoConnect} onChange={value => void updateSettings({ autoConnect: value })} disabled={inProgress || !profile} /></div><div className="quick-setting"><div><strong>断线自动重连</strong><p>成功连接后定期检测，确认断线时尝试恢复</p></div><Toggle label="断线自动重连" checked={snapshot.settings.autoReconnect} onChange={value => void updateSettings({ autoReconnect: value })} disabled={inProgress} /></div><div className={`preference-tip guard-tip ${guardActive ? 'active' : guardPaused ? 'paused' : ''}`}><span /><p>{guardSummary}</p></div>{network?.canRemember && <button type="button" className="button secondary small" disabled={inProgress} onClick={rememberNetwork}>记住此校园网</button>}</section>
               <section className="campus-card"><div className="campus-card-top"><span className="campus-emblem"><GraduationCap size={25} strokeWidth={1.5} /></span><span className="badge subtle">{!profile ? '等待配置' : profile.builtin ? '内置方案' : '扩展方案'}</span></div><h3>{profile?.name ?? '尚未选择学校'}</h3><p>{profile ? <>{protocolLabel(profile.protocol)} <span>·</span> v{profile.version}</> : '选择方案后开始校园连接'}</p>{detectedPortalOrigin && <p style={{ overflowWrap: 'anywhere' }} title={detectedPortalOrigin}>当前认证入口<br />{detectedPortalOrigin}</p>}<button className="text-button" onClick={() => setTab('profiles')}>管理连接方案<ArrowRight size={14} /></button><div className="campus-decoration" aria-hidden="true"><span /><span /><span /><span /><span /></div></section>
             </aside>
           </div>
@@ -487,8 +502,35 @@ export default function App() {
               <div><label className="settings-field-label" htmlFor="reconnect-interval">检测间隔（秒）</label><p id="reconnect-interval-help">5–3600 秒，默认 10 秒。保存后应用新的检查间隔。</p></div>
               <div className="interval-editor"><div className="interval-controls"><input id="reconnect-interval" type="number" inputMode="numeric" min={5} max={3600} step={1} value={reconnectInterval} disabled={inProgress} aria-invalid={Boolean(intervalError)} aria-describedby={intervalError ? 'reconnect-interval-help reconnect-interval-error' : 'reconnect-interval-help'} onChange={event => { setReconnectInterval(event.target.value); setIntervalError(''); }} /><button className="button secondary small" type="submit" disabled={inProgress || reconnectInterval === String(snapshot.settings.reconnectIntervalSeconds)}>保存间隔</button></div>{intervalError && <p className="field-error" id="reconnect-interval-error" role="alert">{intervalError}</p>}</div>
             </form>
+            {network && <>
+              <div className="settings-row">
+                <div><label className="settings-field-label" htmlFor="network-mode">校园网接入模式</label><p>{networkStateLabel}{network.label ? ` · ${network.label}` : ''}</p></div>
+                <div className="select-wrapper"><select id="network-mode" value={network.mode} disabled={inProgress} onChange={event => {
+                  const mode = event.currentTarget.value as typeof network.mode;
+                  void action(async () => setSnapshot(await api.setNetworkMode(mode)));
+                }}><option value="auto">自动识别</option><option value="wired">仅有线</option><option value="wireless">仅无线</option></select><ChevronDown size={15} /></div>
+              </div>
+              {network.canRemember && <div className="settings-row"><div><strong>当前网络已确认在线</strong><p>记住后可在此校园网自动检查和恢复连接。</p></div><button type="button" className="button secondary small" disabled={inProgress} onClick={rememberNetwork}>记住此校园网</button></div>}
+              {network.records.map(record => <div key={record.id} className="settings-row">
+                <div><strong>{record.label}</strong><p>{record.type === 'wired' ? '有线' : '无线'} · {snapshot.profiles.find(item => item.id === record.profileId)?.name ?? '连接方案'}</p></div>
+                <button type="button" className="button secondary small" disabled={inProgress} aria-label={'移除校园网记录 ' + record.label} onClick={() => void action(async () => setSnapshot(await api.forgetNetwork(record.id)), '已移除校园网记录。')}>移除</button>
+              </div>)}
+            </>}
             <div className={`guard-status ${guardActive ? 'active' : guardPaused ? 'paused' : ''}`}><ShieldCheck size={16} /><p>{guardSummary}<span>手动注销或托盘暂停都会停止守护；再次连接成功或“恢复守护”后继续。服务器暂不可达时不会把状态未知当作断线。</span></p></div>
-          </section><section className="card settings-card"><div className="card-heading"><div className="section-title"><span className="icon-tile"><LockKeyhole size={20} /></span><div><h2>账号与隐私</h2><p>凭据由你掌控</p></div></div><span className="badge neutral">{snapshot.credentialStatus.storage === 'encrypted' ? '系统加密' : snapshot.credentialStatus.storage === 'session' ? '仅本次运行' : '未保存'}</span></div><div className="settings-row"><div><strong>本地保存的密码</strong><p>{credentialSummary}</p></div><div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>{(snapshot.credentialStatus.needsRetry || (snapshot.credentialStatus.storage === 'session' && snapshot.app.secureStorage)) && <button className="button secondary small" disabled={busy} onClick={() => void retrySavedCredentials()}><RefreshCw size={14} />{snapshot.credentialStatus.storage === 'encrypted' ? '重试读取已保存密码' : '加密保存本次密码'}</button>}<button className="button primary small" disabled={busy} onClick={openManager}><KeyRound size={14} />管理账号密码</button><button className="button secondary small" disabled={inProgress || (!snapshot.credentialStatus.available && !snapshot.credentialStatus.needsRetry)} onClick={() => void action(async () => { const value = await api.clearCredentials(); setSnapshot(value); setPassword(''); setRemember(false); }, '本地密码已清除，自动连接已关闭。')}><Trash2 size={14} />清除密码</button></div></div></section>
+          </section><section className="card settings-card account-settings" aria-labelledby="account-settings-title">
+            <div className="card-heading"><div className="section-title"><span className="icon-tile"><LockKeyhole size={20} /></span><h2 id="account-settings-title">账号与隐私</h2></div></div>
+            <div className="account-settings-body">
+              <SavedAccountCard {...accountCardProps} />
+              <div>
+                <p className="account-settings-summary">{credentialSummary}</p>
+                <div className="account-settings-actions">
+                  {(snapshot.credentialStatus.needsRetry || (snapshot.credentialStatus.storage === 'session' && snapshot.app.secureStorage)) && <button type="button" className="button secondary small" disabled={busy} onClick={() => void retrySavedCredentials()}><RefreshCw size={14} />{snapshot.credentialStatus.storage === 'encrypted' ? '重试读取已保存密码' : '加密保存本次密码'}</button>}
+                  <button type="button" className="button primary small" disabled={busy} onClick={openManager}><KeyRound size={14} />管理账号密码</button>
+                  <button type="button" className="button secondary small" disabled={inProgress || (!snapshot.credentialStatus.available && !snapshot.credentialStatus.needsRetry)} onClick={() => void action(async () => { const value = await api.clearCredentials(); setSnapshot(value); setPassword(''); setRemember(false); }, '本地密码已清除，自动连接已关闭。')}><Trash2 size={14} />清除密码</button>
+                </div>
+              </div>
+            </div>
+          </section>
           <section className="card settings-card update-card" aria-labelledby="update-card-title">
             <div className="card-heading"><div className="section-title"><span className="icon-tile"><ArrowDownToLine size={20} /></span><div><h2 id="update-card-title">软件更新</h2><p>获取新功能与修复，保持岚连常新</p></div></div><span className={`badge ${updateState?.status === 'available' ? 'subtle' : 'neutral'}`} role="status">{checkingUpdate ? '正在检查' : updateLabels[updateState?.status ?? 'idle']}</span></div>
             <div className="settings-row update-check-row"><div><strong>当前版本 v{snapshot.app.version}</strong><p>{isPreview ? '更新检查请使用桌面客户端。' : '应用启动时自动检查正式版本，也可以手动检查。'}</p>{updateState?.checkedAt && dateTimeLabel(updateState.checkedAt) && <p className="update-checked-at">上次检查：<time dateTime={updateState.checkedAt}>{dateTimeLabel(updateState.checkedAt)}</time></p>}</div><button type="button" className="button secondary small" disabled={checkingUpdate || updateState?.status === 'checking'} onClick={() => void checkForUpdates()}><RefreshCw size={14} className={checkingUpdate || updateState?.status === 'checking' ? 'spin' : ''} />{checkingUpdate || updateState?.status === 'checking' ? '正在检查…' : '检查更新'}</button></div>
@@ -507,6 +549,18 @@ export default function App() {
     {help && <Modal titleId="help-title" onClose={() => setHelp(false)} busy={busy}><button className="modal-close icon-button" aria-label="关闭帮助" onClick={() => setHelp(false)}><X size={19} /></button><span className="icon-tile large"><Wifi size={27} /></span><h2 id="help-title">三步，回到校园在线生活</h2><div className="help-step"><b>1</b><div><strong>接入学校网络</strong><p>先在系统中连接校园 Wi-Fi 或插入校园网网线。本工具负责校园网认证。</p></div></div><div className="help-step"><b>2</b><div><strong>选择方案并填写账号</strong><p>首次启动先前往连接方案选择学校，再填写认证账号密码。已配置方案后，启动时会检查校园网登录状态。</p></div></div><div className="help-step"><b>3</b><div><strong>连接，或按需自动连接</strong><p>点击连接完成认证。勾选记住密码后可开启启动自动连接；开机自启动需要安装桌面版本。</p></div></div><div className="help-note"><Network size={18} /><p>连接失败时查看活动日志。账号欠费、设备限制等问题请通过学校认证页或校园网服务渠道处理。</p></div><button className="button primary" onClick={() => setHelp(false)}>开始使用<ArrowRight size={16} /></button></Modal>}
     {removeId && <Modal titleId="remove-title" onClose={() => setRemoveId(null)} small busy={busy} error={toast?.error ? toast.message : undefined}><h2 id="remove-title">移除这个连接方案？</h2><p>配置将从本机移除，之后可以重新导入。</p><div className="modal-actions"><button className="button secondary" onClick={() => setRemoveId(null)}>取消</button><button className="button danger" disabled={busy} onClick={() => void action(async () => { const value = await api.removeProfile(removeId); setSnapshot(value); setProfileId(value.settings.profileId); setParameters(value.settings.parameters); setUsername(value.settings.username); setRemember(value.settings.rememberPassword); setPassword(''); setRemoveId(null); }, '连接方案已移除。')}>确认移除</button></div></Modal>}
     {welcomeOpen && <Modal titleId="welcome-title" onClose={() => { void closeWelcome(); }} small busy={busy} error={toast?.error ? toast.message : undefined}><h2 id="welcome-title">欢迎使用 · 岚连</h2><p>设置账号与检测间隔。勾选记住密码后由系统加密保存，重启后仍可使用；不勾选则仅在本次运行中使用，也可跳过后再设置。</p><div style={{ display: 'grid', gap: 14, marginTop: 16 }}><div><label className="field-label" htmlFor="welcome-username">校园网账号</label><input id="welcome-username" name="welcome-username" autoComplete="username" value={welcomeUsername} onChange={event => setWelcomeUsername(event.target.value)} placeholder="请输入学号 / 认证账号" maxLength={200} /></div><div><label className="field-label" htmlFor="welcome-password">登录密码</label><div className="password-input"><input id="welcome-password" name="welcome-password" type={welcomeShowPassword ? 'text' : 'password'} autoComplete="off" value={welcomePassword} onChange={event => setWelcomePassword(event.target.value)} placeholder="请输入校园网密码" maxLength={1024} /><button type="button" aria-label={welcomeShowPassword ? '隐藏密码' : '显示密码'} onClick={() => setWelcomeShowPassword(!welcomeShowPassword)}>{welcomeShowPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></div><label className="checkbox-label credential-choice"><input type="checkbox" checked={welcomeRemember} disabled={busy || !snapshot.app.secureStorage} onChange={event => setWelcomeRemember(event.target.checked)} />记住密码（系统加密，重启后可用）</label>{!snapshot.app.secureStorage && <p className="credential-note">系统加密暂不可用，本次可正常连接；恢复后可在密码管理中保存。</p>}<div><label className="field-label" htmlFor="welcome-interval">断连检测间隔（秒）</label><input id="welcome-interval" name="welcome-interval" type="number" inputMode="numeric" min={5} max={3600} step={1} value={welcomeInterval} onChange={event => setWelcomeInterval(event.target.value)} placeholder="默认 10 秒" /></div></div><div className="modal-actions"><button className="button secondary" disabled={busy} onClick={() => void closeWelcome()}>稍后再说</button><button className="button primary" disabled={busy} onClick={() => void saveWelcome()}><Check size={15} />保存并开始</button></div></Modal>}
-    {manageOpen && <Modal titleId="manage-title" onClose={closeManager} small busy={busy} error={toast?.error ? toast.message : undefined}><button className="modal-close icon-button" aria-label="关闭密码管理" disabled={busy} onClick={closeManager}><X size={19} /></button><h2 id="manage-title">管理账号与密码</h2><p>{credentialSummary}</p><div style={{ display: 'grid', gap: 14, marginTop: 16 }}><div><label className="field-label" htmlFor="manage-username">校园网账号</label><input id="manage-username" name="manage-username" autoComplete="username" value={manageUsername} onChange={event => setManageUsername(event.target.value)} placeholder="请输入学号 / 认证账号" maxLength={200} /></div><div><label className="field-label" htmlFor="manage-password">登录密码</label><div className="password-input"><input id="manage-password" name="manage-password" type={manageShowPassword ? 'text' : 'password'} autoComplete="off" value={managePassword} onChange={event => setManagePassword(event.target.value)} placeholder={snapshot.hasPassword ? '已有保存，输入新密码将覆盖' : '请输入校园网密码'} maxLength={1024} /><button type="button" aria-label={manageShowPassword ? '隐藏密码' : '显示密码'} onClick={() => setManageShowPassword(!manageShowPassword)}>{manageShowPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></div><label className="checkbox-label credential-choice"><input type="checkbox" checked={manageRemember} disabled={busy || !snapshot.app.secureStorage} onChange={event => setManageRemember(event.target.checked)} />记住密码（系统加密，重启后可用）</label></div><div className="modal-actions"><button className="button secondary" disabled={busy} onClick={closeManager}>取消</button><button className="button primary" disabled={busy} onClick={() => void saveManagedCredentials()}><KeyRound size={15} />保存账号密码</button></div></Modal>}
+    {manageOpen && <Modal titleId="manage-title" className="account-manager" onClose={closeManager} small busy={busy} error={toast?.error ? toast.message : undefined}>
+      <button type="button" className="modal-close icon-button" aria-label="关闭密码管理" disabled={busy} onClick={closeManager}><X size={19} /></button>
+      <h2 id="manage-title">管理账号与密码</h2>
+      <p>{credentialSummary}</p>
+      {snapshot.settings.username && <SavedAccountCard {...accountCardProps} compact />}
+      <div className="account-manager-grid">
+        {manageEditingUsername ? <div><label className="field-label" htmlFor="manage-username">校园网账号</label><input id="manage-username" name="manage-username" autoComplete="username" autoFocus={Boolean(snapshot.settings.username)} value={manageUsername} onChange={event => setManageUsername(event.target.value)} placeholder="请输入学号 / 认证账号" maxLength={200} /></div> :
+          <button type="button" className="text-button account-manager-edit" disabled={busy} onClick={() => setManageEditingUsername(true)}>修改账号<ChevronRight size={13} /></button>}
+        <div><label className="field-label" htmlFor="manage-password">登录密码</label><div className="password-input"><input id="manage-password" name="manage-password" type={manageShowPassword ? 'text' : 'password'} autoComplete="off" value={managePassword} onChange={event => setManagePassword(event.target.value)} placeholder={snapshot.credentialStatus.storage === 'encrypted' ? '已有保存，输入新密码将覆盖' : '请输入校园网密码'} maxLength={1024} /><button type="button" aria-label={manageShowPassword ? '隐藏密码' : '显示密码'} onClick={() => setManageShowPassword(!manageShowPassword)}>{manageShowPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></div>
+        <label className="checkbox-label credential-choice"><input type="checkbox" checked={manageRemember} disabled={busy || !snapshot.app.secureStorage} onChange={event => setManageRemember(event.target.checked)} />记住密码（系统加密，重启后可用）</label>
+      </div>
+      <div className="modal-actions"><button type="button" className="button secondary" disabled={busy} onClick={closeManager}>取消</button><button type="button" className="button primary" disabled={busy} onClick={() => void saveManagedCredentials()}><KeyRound size={15} />保存账号密码</button></div>
+    </Modal>}
   </div>;
 }

@@ -1,4 +1,10 @@
-# CampusLink v1.4.2 官网检查
+# 岚连 Campus Link 官网验收记录
+
+## v1.5.0
+
+本地站点更新了版本、功能说明和三个安装包入口。两张客户端预览图使用 v1.5.0 源码和内存测试数据重新生成。使用 `node site/qa/capture-client.cjs` 可重制图片，使用 `node site/qa/check.cjs` 可验证五种窗口尺寸、键盘操作、图片、外观切换、禁用脚本及减少动态效果。正式下载与 SHA-256 校验见 [v1.5.0 Release](https://github.com/PowerT-0704/CampusLink/releases/tag/v1.5.0)。
+
+## v1.4.2 历史记录
 
 2026-10-20：内容、下载地址、隐私说明及两张离线客户端截图已同步至 v1.4.2。`node site/qa/capture-client.cjs`、`node site/qa/check.cjs` 均通过；五种尺寸无横向溢出，键盘焦点、图片、外观切换、减少动态效果、禁用脚本及动画库失效降级均通过，页面错误为 0。正文对比度最小值 4.58，首次加载外部请求为 0。最新机器结果见 [qa/results.json](qa/results.json)。
 

@@ -43,6 +43,7 @@ function portalRequest(url, options = {}, timeoutMs = 10000) {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
+      options.signal?.removeEventListener('abort', abort);
       const details = [capture()];
       if (error) {
         response?.destroy();
@@ -52,6 +53,8 @@ function portalRequest(url, options = {}, timeoutMs = 10000) {
         reject(error);
       } else resolve(decodeBody());
     }
+
+    const abort = () => finish(new CampusError('网络已变化，已停止该请求。', 'NETWORK_CHANGED'));
 
     function responseError() {
       const status = response.statusCode || 0;
@@ -64,6 +67,8 @@ function portalRequest(url, options = {}, timeoutMs = 10000) {
     }
 
     try {
+      if (options.signal?.aborted) { abort(); return; }
+      options.signal?.addEventListener('abort', abort, { once: true });
       const parsed = new URL(url);
       if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
         throw new CampusError('认证地址无效，请使用不含账号密码的 HTTP / HTTPS 地址。', 'NETWORK_ERROR');
@@ -89,7 +94,11 @@ function portalRequest(url, options = {}, timeoutMs = 10000) {
       }, timeoutMs);
       // Only explicitly supported fields reach Node; no implicit redirects,
       // cookie jar, URL credentials, or diagnostic callbacks enter the request.
-      request = (parsed.protocol === 'https:' ? https : http).request(parsed, { method, headers }, incoming => {
+      const bound = options.localAddress && options.destination ? {
+        localAddress: options.localAddress, family: 4, agent: false,
+        lookup: (_hostname, _options, callback) => callback(null, options.destination, 4),
+      } : {};
+      request = (parsed.protocol === 'https:' ? https : http).request(parsed, { method, headers, ...bound }, incoming => {
         response = incoming;
         const setCookies = [...(incoming.headers['set-cookie'] || [])];
         for (const cookie of setCookies) {

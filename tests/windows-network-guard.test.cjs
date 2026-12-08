@@ -1,0 +1,398 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const { CampusNetwork } = require('../electron/campus-network.cjs');
+const { CampusService, defaults } = require('../electron/service.cjs');
+const { CampusError } = require('../electron/transport.cjs');
+const { portalRequest } = require('../electron/portal-transport.cjs');
+
+const campus = { networkId: '10000000-0000-4000-8000-000000000001', type: 'wired', label: '校园网', index: 1, addresses: ['192.0.2.11'] };
+const wireless = { networkId: '10000000-0000-4000-8000-000000000002', type: 'wireless', label: '校园网', index: 2, addresses: ['192.0.2.12'] };
+const hotspot = { ...wireless, networkId: '10000000-0000-4000-8000-000000000003' };
+const portal = 'http://192.0.2.1/';
+const otherPortal = 'http://192.0.2.2/';
+const recordId = '10000000-0000-4000-8000-000000000010';
+const profile = { id: defaults().profileId, homepage: portal };
+const record = { id: recordId, networkId: campus.networkId, type: campus.type, profileId: profile.id, label: campus.label, portal };
+
+function fixture(t, { stored = true, startup = true } = {}) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'campuslink-guard-'));
+  const file = path.join(directory, 'settings.json');
+  fs.writeFileSync(file, JSON.stringify({
+    version: 1, profiles: [],
+    settings: { ...defaults(), username: 'fixture', rememberPassword: true, autoConnect: startup },
+    credential: { profileId: profile.id, username: 'fixture', encrypted: Buffer.from('local-secret').toString('base64') },
+    ...(stored ? { networkPreferences: { mode: 'auto', records: [record] } } : {}),
+  }));
+  const driver = { ready: true, wireConnected: true, rows: [campus], route: async () => driver.rows[0] };
+  const calls = [], delays = [], sent = [], timers = new Set();
+  let online = false, failures = 0;
+  const current = new CampusNetwork(driver, {
+    resolve: async () => ({ address: '192.0.2.3' }),
+    request: async (url, options) => { sent.push({ url, options }); return ''; },
+  });
+  const services = [];
+  const create = (network = current) => {
+    const service = new CampusService({
+      directory, network,
+      safeStorage: { isEncryptionAvailable: () => true, decryptString: value => value.toString() },
+      setTimer: callback => { const timer = { callback }; timers.add(timer); return timer; },
+      clearTimer: timer => timers.delete(timer),
+      networkWait: async milliseconds => { delays.push(milliseconds); },
+      operation: async (_profile, action, context) => {
+        calls.push({ action, username: context.username, password: context.password });
+        if (action === 'status' && failures > 0) { failures--; throw new CampusError('模拟超时', 'TIMEOUT'); }
+        if (action === 'login') online = true;
+        return { online, portalUrl: portal, message: '模拟校园网' };
+      },
+    });
+    services.push(service);
+    return service;
+  };
+  t.after(() => { for (const service of services) service.dispose(); fs.rmSync(directory, { recursive: true, force: true }); });
+  return { create, driver, current, calls, delays, timers, sent, setOnline: value => { online = value; }, setFailures: value => { failures = value; } };
+}
+
+test('unknown wireless networks probe once, without credentials, and parked startup does not issue login', async t => {
+  const f = fixture(t, { stored: false });
+  f.driver.wireConnected = false;
+  f.driver.rows = [wireless];
+  const service = f.create();
+  await service.initialize();
+  await service.onNetworkChanged();
+  await service.runNetworkCheck();
+  assert.deepEqual(f.calls, [{ action: 'status', username: '', password: undefined }]);
+  assert.equal(service.snapshot().network.state, 'candidate');
+  assert.equal(service.snapshot().network.canRemember, false);
+  assert.equal(service.snapshot().connection.refreshing, false);
+  assert.equal(f.timers.size, 0);
+  f.driver.rows = [hotspot];
+  await service.onNetworkChanged();
+  await service.refreshStatus();
+  assert.equal(f.calls.length, 2);
+  assert.ok(f.calls.every(call => call.action === 'status' && !call.password));
+});
+
+test('manual online evidence can be remembered and restored, and forgetting pauses checks', async t => {
+  const f = fixture(t, { stored: false, startup: false });
+  const service = f.create();
+  f.setOnline(true);
+  await service.checkStatus();
+  assert.equal(service.snapshot().network.canRemember, true);
+  await service.rememberNetwork();
+  assert.equal(service.snapshot().network.state, 'remembered');
+  assert.equal(service.snapshot().network.records[0].type, 'wired');
+  assert.equal(Object.hasOwn(service.snapshot().network.records[0], 'networkId'), false);
+  service.dispose();
+  const restarted = f.create(new CampusNetwork(f.driver));
+  await restarted.initialize();
+  assert.equal(restarted.snapshot().network.state, 'remembered');
+  restarted.forgetNetwork(restarted.snapshot().network.records[0].id);
+  const before = f.calls.length;
+  await restarted.monitorTick();
+  assert.equal(f.calls.length, before);
+  assert.equal(restarted.snapshot().network.records.length, 0);
+  assert.equal(restarted.snapshot().connection.monitoring, false);
+});
+
+test('a trusted wire performs two bounded reads after timeouts and just one login', async t => {
+  const f = fixture(t);
+  const service = f.create();
+  f.setFailures(2);
+  await service.initialize();
+  assert.deepEqual(f.delays, [1000, 3000]);
+  assert.deepEqual(f.calls.map(call => call.action), ['status', 'status', 'status', 'login']);
+  assert.equal(service.snapshot().connection.status, 'connected');
+  assert.equal(f.timers.size, 1);
+});
+
+test('an unavailable wire makes no requests until Windows reports it ready, even with the same IP', async t => {
+  const f = fixture(t);
+  const service = f.create();
+  f.driver.rows = [];
+  await service.initialize();
+  assert.equal(f.calls.length, 0);
+  f.driver.rows = [campus];
+  await service.onNetworkChanged();
+  assert.deepEqual(f.calls.map(call => call.action), ['status', 'login']);
+  f.driver.rows = [];
+  await service.onNetworkChanged();
+  const before = f.calls.length;
+  await service.monitorTick();
+  assert.equal(f.calls.length, before);
+  f.setOnline(false);
+  f.driver.rows = [campus];
+  await service.onNetworkChanged();
+  assert.deepEqual(f.calls.slice(before).map(call => call.action), ['status', 'login']);
+});
+
+test('changing networks mid-read blocks the old identity and processes the pending event', async t => {
+  const f = fixture(t);
+  const service = f.create();
+  let release;
+  let started;
+  const checking = new Promise(resolve => { started = resolve; });
+  const deferred = new Promise(resolve => { release = resolve; });
+  const operation = service.operation;
+  let first = true;
+  service.operation = async (...args) => {
+    if (first) { first = false; started(); await deferred; }
+    return operation(...args);
+  };
+  const startup = service.initialize();
+  await checking;
+  f.driver.wireConnected = false;
+  f.driver.rows = [hotspot];
+  await service.onNetworkChanged();
+  release();
+  await startup;
+  for (let index = 0; index < 10 && f.calls.length < 2; index++) await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.calls.map(call => call.action), ['status', 'status']);
+  assert.equal(f.calls[1].username, '');
+  assert.equal(service.snapshot().network.state, 'candidate');
+});
+
+test('physical routes and explicit mode take priority over friendly network names and saved IDs alone', async t => {
+  const f = fixture(t);
+  const wifiRecord = { ...record, networkId: wireless.networkId, type: 'wireless', portal: otherPortal };
+  const records = [wifiRecord, record];
+  f.driver.rows = [wireless, campus];
+  f.driver.route = async address => address === '192.0.2.2' ? wireless : campus;
+  const auto = await f.current.open(profile, {}, { mode: 'auto', records }, { trustedOnly: true });
+  assert.equal(auto.adapter.type, 'wired');
+  assert.equal(await f.current.open(profile, {}, { mode: 'wireless', records }, { trustedOnly: true }), null);
+  f.driver.wireConnected = false;
+  const wifi = await f.current.open(profile, {}, { mode: 'wireless', records }, { trustedOnly: true });
+  assert.equal(wifi.adapter.type, 'wireless');
+  f.driver.wireConnected = true;
+  f.driver.route = async () => hotspot;
+  assert.equal(await f.current.open(profile, {}, { mode: 'auto', records }, { trustedOnly: true }), null);
+  await assert.rejects(auto.request(portal, { method: 'POST' }, 1000), { code: 'NETWORK_ROUTE_UNAVAILABLE' });
+  await assert.rejects(auto.request(otherPortal, { method: 'POST' }, 1000), { code: 'NETWORK_PORTAL_CHANGED' });
+  assert.equal(f.sent.length, 0);
+});
+
+test('scope invalidation during retry backoff or manual guard pause prevents a later login', async t => {
+  const f = fixture(t);
+  const service = f.create();
+  f.setFailures(1);
+  service.networkWait = async () => service.setGuardPaused(true);
+  await service.initialize();
+  assert.deepEqual(f.calls.map(call => call.action), ['status']);
+  assert.equal(service.snapshot().connection.reconnectPaused, true);
+  assert.equal(f.timers.size, 0);
+});
+
+test('a non-campus response stays paused without repeat checks', async t => {
+  const f = fixture(t, { stored: false });
+  f.driver.wireConnected = false;
+  f.driver.rows = [hotspot];
+  const service = f.create();
+  let reads = 0;
+  service.operation = async () => { reads++; throw new CampusError('公共网络页面', 'UNKNOWN_RESPONSE'); };
+  await service.initialize();
+  await service.onNetworkChanged({ routeOnly: true });
+  await service.onNetworkChanged();
+  await service.monitorTick();
+  assert.equal(reads, 1);
+  assert.equal(service.snapshot().network.state, 'paused');
+  assert.equal(service.snapshot().connection.refreshing, false);
+  assert.equal(f.timers.size, 0);
+});
+
+test('Wi-Fi roaming with the same Windows network identity keeps the record', async t => {
+  const f = fixture(t);
+  f.driver.wireConnected = false;
+  f.driver.rows = [wireless];
+  f.setOnline(true);
+  const service = f.create();
+  service.networkPreferences.records = [{ ...record, networkId: wireless.networkId, type: 'wireless' }];
+  await service.initialize();
+  f.driver.rows = [{ ...wireless, addresses: ['192.0.2.19'] }];
+  await service.onNetworkChanged();
+  assert.equal(service.snapshot().network.state, 'remembered');
+  assert.deepEqual(f.calls.map(call => call.action), ['status', 'status']);
+});
+
+test('a cable awaiting DHCP blocks the recorded Wi-Fi route before any portal request', async t => {
+  const f = fixture(t);
+  f.driver.rows = [wireless];
+  const service = f.create();
+  service.networkPreferences.records.push({ ...record, id: wireless.networkId, networkId: wireless.networkId, type: 'wireless' });
+  await service.initialize();
+  await service.refreshStatus();
+  await service.monitorTick();
+  await assert.rejects(service.checkStatus(), { code: 'NETWORK_ROUTE_UNAVAILABLE' });
+  await assert.rejects(service.connect({}), { code: 'NETWORK_ROUTE_UNAVAILABLE' });
+  assert.equal(f.calls.length, 0);
+  assert.equal(service.snapshot().network.state, 'wired-route');
+  assert.equal(f.sent.length, 0);
+
+  f.driver.rows = [wireless, campus];
+  await service.onNetworkChanged();
+  assert.equal(f.calls.length, 0, 'A Wi-Fi system route keeps a ready Ethernet blocked');
+  assert.equal(service.snapshot().network.state, 'wired-route');
+  f.driver.route = async () => null;
+  await service.onNetworkChanged({ routeOnly: true });
+  assert.equal(f.calls.length, 0, 'A VPN route has no eligible adapter');
+  await service.disconnect();
+  assert.equal(f.calls.length, 0, 'Logout uses the same route gate');
+  assert.equal(service.snapshot().connection.message, '等待有线认证路由。');
+});
+
+test('ready unremembered Ethernet directly reports old status without starting automatic authentication', async t => {
+  const f = fixture(t, { stored: false });
+  const service = f.create();
+  f.setOnline(true);
+  await service.initialize();
+  await service.onNetworkChanged({ routeOnly: true });
+  f.driver.rows = [];
+  await service.onNetworkChanged();
+  f.driver.rows = [campus];
+  await service.onNetworkChanged();
+  assert.deepEqual(f.calls, [{ action: 'status', username: '', password: undefined }]);
+  assert.equal(service.snapshot().network.state, 'wired');
+  assert.equal(service.snapshot().network.canRemember, false);
+  assert.equal(f.timers.size, 0);
+  await service.checkStatus();
+  assert.equal(service.snapshot().connection.status, 'connected');
+  assert.equal(service.snapshot().network.canRemember, true);
+
+  f.driver.wireConnected = false;
+  f.driver.rows = [];
+  await service.onNetworkChanged();
+  f.driver.wireConnected = true;
+  f.driver.rows = [campus];
+  f.setOnline(false);
+  await service.onNetworkChanged();
+  assert.equal(f.calls.length, 3, 'Replugging on the same IP allows one new status read');
+  assert.equal(service.snapshot().connection.status, 'idle');
+  assert.ok(f.calls.every(call => call.action === 'status' && !call.password));
+  await service.connect({});
+  assert.equal(f.calls.at(-1).action, 'login', 'Manual login uses the wired profile without a record');
+});
+
+test('a Wi-Fi association change leaves an in-use wired scope and timer intact', async t => {
+  const f = fixture(t, { startup: false });
+  f.driver.rows = [campus, wireless];
+  f.setOnline(true);
+  const service = f.create();
+  await service.initialize();
+  const scope = f.current.current;
+  const timer = [...f.timers][0];
+  f.driver.rows = [campus, hotspot];
+  await service.onNetworkChanged();
+  await service.onNetworkChanged({ routeOnly: true });
+  assert.equal(f.current.current, scope);
+  assert.equal(scope.signal.aborted, false);
+  assert.deepEqual([...f.timers], [timer]);
+  assert.equal(service.snapshot().connection.status, 'connected');
+  assert.equal(f.calls.length, 1);
+});
+
+test('inserting a cable cancels a Wi-Fi portal read before DHCP and waits for Ethernet', async t => {
+  const f = fixture(t, { stored: false });
+  const service = f.create();
+  f.driver.wireConnected = false;
+  f.driver.rows = [wireless];
+  let began;
+  const started = new Promise(resolve => { began = resolve; });
+  const requests = [];
+  f.current.request = async (url, options) => {
+    requests.push(options);
+    if (options.localAddress === wireless.addresses[0]) {
+      return new Promise((resolve, reject) => {
+        options.signal.addEventListener('abort', () => reject(new CampusError('changed', 'NETWORK_CHANGED')), { once: true });
+        began();
+      });
+    }
+    return '';
+  };
+  service.operation = async (_profile, action, context) => {
+    assert.equal(action, 'status');
+    await context.networkRequester(portal, {}, 2000);
+    return { online: true, portalUrl: portal };
+  };
+  const startup = service.initialize();
+  await started;
+  f.driver.wireConnected = true;
+  await service.onNetworkChanged();
+  await startup;
+  assert.equal(requests[0].signal.aborted, true);
+  assert.equal(service.snapshot().network.state, 'wired-route');
+  assert.equal(service.snapshot().connection.status, 'idle');
+  f.driver.rows = [campus, wireless];
+  await service.onNetworkChanged();
+  await service.onNetworkChanged({ routeOnly: true });
+  assert.deepEqual(requests.map(request => request.localAddress), [wireless.addresses[0], campus.addresses[0]]);
+  assert.equal(service.snapshot().connection.status, 'connected');
+});
+
+test('unplugging during retry aborts wired backoff and resumes wireless discovery', async t => {
+  const f = fixture(t);
+  const service = f.create();
+  f.setFailures(1);
+  let began;
+  const waiting = new Promise(resolve => { began = resolve; });
+  service.networkWait = (milliseconds, _value, { signal }) => new Promise((resolve, reject) => {
+    f.delays.push(milliseconds);
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    began();
+  });
+  const startup = service.initialize();
+  await waiting;
+  f.driver.wireConnected = false;
+  f.driver.rows = [wireless];
+  await service.onNetworkChanged();
+  await startup;
+  for (let attempts = 0; attempts < 10 && f.calls.length < 2; attempts++) await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.delays, [1000]);
+  assert.deepEqual(f.calls.map(call => call.action), ['status', 'status']);
+  assert.equal(f.calls[1].username, '');
+  assert.equal(service.snapshot().network.state, 'candidate');
+});
+
+test('explicit modes and unknown observer state fail closed and recover on a valid link', async t => {
+  const f = fixture(t, { stored: false });
+  const service = f.create();
+  f.driver.wireConnected = null;
+  await service.initialize();
+  assert.equal(service.snapshot().network.state, 'unavailable');
+  await assert.rejects(service.checkStatus(), /等待 Windows/);
+  await assert.rejects(service.connect({}), /等待 Windows/);
+  assert.equal(f.calls.length, 0);
+  f.driver.wireConnected = true;
+  f.driver.rows = [campus, wireless];
+  service.setNetworkMode('wireless');
+  assert.equal(service.snapshot().network.state, 'wireless-blocked');
+  await assert.rejects(service.checkStatus(), /请拔下网线/);
+  f.driver.wireConnected = false;
+  f.driver.rows = [wireless];
+  service.setNetworkMode('wired');
+  assert.equal(service.snapshot().network.state, 'wired-required');
+  assert.equal(f.calls.length, 0);
+  service.setNetworkMode('auto');
+  for (let attempts = 0; attempts < 10 && f.calls.length === 0; attempts++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(service.snapshot().network.state, 'candidate');
+  assert.deepEqual(f.calls.map(call => call.action), ['status']);
+});
+
+test('a bound portal request uses the pinned address and can be canceled in flight', async t => {
+  let notify;
+  const seen = new Promise(resolve => { notify = resolve; });
+  const server = http.createServer(req => notify(req.socket.remoteAddress));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
+  const scope = new AbortController();
+  const request = portalRequest('http://campus-fixture.invalid:' + server.address().port, {
+    localAddress: '127.0.0.1', destination: '127.0.0.1', signal: scope.signal,
+  }, 1000);
+  assert.equal(await seen, '127.0.0.1');
+  scope.abort();
+  await assert.rejects(request, { code: 'NETWORK_CHANGED' });
+});

@@ -1,0 +1,123 @@
+[
+  {
+    "schemaVersion": 1,
+    "id": "builtin-cqu",
+    "name": "重庆大学 · Dr.COM ePortal",
+    "description": "重庆大学 CQU 电脑端校园网认证；使用学校完整账号，不自动添加运营商后缀。已对照 GitHub 源码并通过本地模拟验证，登录、状态及普通注销仍待校内实测。",
+    "version": "1.0.0",
+    "author": "NingMeng123",
+    "homepage": "http://login.cqu.edu.cn/",
+    "protocol": "drcom-eportal",
+    "timeoutMs": 10000,
+    "drcomEportal": {
+      "variant": "portal-v4",
+      "apiPort": 801,
+      "dialect": "cqu"
+    },
+    "portalDiscovery": {
+      "url": "http://www.msftconnecttest.com/redirect"
+    },
+    "fields": []
+  },
+  {
+    "schemaVersion": 1,
+    "id": "builtin-swu-ruijie",
+    "name": "西南大学 · 锐捷 ePortal",
+    "description": "西南大学 SWU 锐捷网页认证；使用校园网账号与默认服务，每次登录获取当前门户公钥。已对照 GitHub 源码并通过本地模拟验证，真实校内登录、状态及注销仍待实测。",
+    "version": "1.0.0",
+    "author": "NingMeng123",
+    "homepage": "http://222.198.127.170/",
+    "protocol": "ruijie",
+    "timeoutMs": 10000,
+    "portalDiscovery": {
+      "url": "http://www.msftconnecttest.com/redirect"
+    },
+    "fields": [
+      {
+        "key": "service",
+        "label": "网络服务",
+        "default": "默认",
+        "options": [
+          {
+            "label": "默认",
+            "value": "默认"
+          }
+        ]
+      }
+    ],
+    "ruijie": {
+      "discoveryUrl": "http://222.198.127.170/",
+      "redirectOrigins": [
+        "http://123.123.123.123"
+      ],
+      "publicKeySource": "page-info",
+      "passwordEncoding": "utf8",
+      "serviceEncoding": "plain"
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "builtin-drcom-auto",
+    "name": "Dr.COM 自动识别 · 通用方案",
+    "description": "自动发现当前校园网并读取认证接口、端口、账号前缀和运营商配置。适用于可识别的 Dr.COM Web / ePortal 网页认证；遇到额外加密或不明确参数时提示补充配置。",
+    "version": "1.0.0",
+    "author": "NingMeng123",
+    "homepage": "http://www.msftconnecttest.com/redirect",
+    "protocol": "drcom-auto",
+    "timeoutMs": 10000,
+    "portalDiscovery": {
+      "url": "http://www.msftconnecttest.com/redirect"
+    },
+    "fields": [
+      {
+        "key": "operator",
+        "label": "网络服务",
+        "default": "auto",
+        "options": [
+          {
+            "label": "自动（使用网页默认服务）",
+            "value": "auto"
+          },
+          {
+            "label": "校园网",
+            "value": "campus"
+          },
+          {
+            "label": "中国电信",
+            "value": "telecom"
+          },
+          {
+            "label": "中国移动",
+            "value": "cmcc"
+          },
+          {
+            "label": "中国联通",
+            "value": "unicom"
+          },
+          {
+            "label": "完整账号（不追加后缀）",
+            "value": "raw"
+          }
+        ]
+      },
+      {
+        "key": "portalUrl",
+        "label": "认证页（可选）",
+        "default": "",
+        "placeholder": "留空自动发现，例如 http://10.0.0.1/"
+      },
+      {
+        "key": "apiPort",
+        "label": "认证端口（可选）",
+        "default": "",
+        "placeholder": "留空自动读取，例如 801"
+      },
+      {
+        "key": "accountPrefix",
+        "label": "账号前缀（auto 自动 / none 无）",
+        "default": "auto",
+        "placeholder": "auto 自动；none 无前缀；或填写 ,0,"
+      }
+    ]
+  }
+]

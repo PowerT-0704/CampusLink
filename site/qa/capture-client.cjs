@@ -1,12 +1,14 @@
 'use strict';
 
-// Capture the current v1.4.2 renderer with an in-memory, offline desktop bridge.
+// Capture the current renderer with an in-memory, offline desktop bridge.
 // No Electron process, settings files, credentials, or campus requests are used.
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { chromium } = require('playwright');
-const { builtinProfiles, publicProfile, defaultProfile } = require('../../electron/profiles.cjs');
+const { builtinProfiles, publicProfile } = require('../../electron/profiles.cjs');
+const { defaults } = require('../../electron/service.cjs');
+const { version } = require('../../package.json');
 const root = path.resolve(__dirname, '../..');
 
 (async () => {
@@ -17,6 +19,9 @@ const root = path.resolve(__dirname, '../..');
   const stage = path.join(cacheDir, 'renderer');
   fs.mkdirSync(stage);
   fs.cpSync(path.join(root, 'src'), path.join(stage, 'src'), { recursive: true });
+  fs.copyFileSync(path.join(root, 'package.json'), path.join(stage, 'package.json'));
+  fs.mkdirSync(path.join(stage, 'electron'));
+  fs.copyFileSync(path.join(root, 'electron/upstream-profiles.json'), path.join(stage, 'electron/upstream-profiles.json'));
   fs.mkdirSync(path.join(stage, 'assets'));
   fs.copyFileSync(path.join(root, 'assets/icon.svg'), path.join(stage, 'assets/icon.svg'));
   const modulesLink = path.join(stage, 'node_modules');
@@ -34,10 +39,10 @@ const root = path.resolve(__dirname, '../..');
     const context = await browser.newContext({ viewport: { width: 1360, height: 880 }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
     await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     const snapshot = {
-      settings: { profileId: defaultProfile.id, username: '', rememberPassword: false, autoLaunch: false, autoConnect: false, autoReconnect: true, reconnectIntervalSeconds: 10, minimizeToTray: true, appearance: 'liquid', parameters: {} },
-      hasPassword: false, credentialStatus: { storage: 'none', available: false, needsRetry: false, message: '' }, profiles: builtinProfiles.map(publicProfile),
+      settings: defaults(),
+      hasPassword: false, credentialStatus: { storage: 'none', available: false, needsRetry: false, message: '' }, profiles: builtinProfiles.map(profile => publicProfile(profile, true)),
       connection: { status: 'idle', message: '先连接校园 Wi-Fi 或网线，再进行认证。', monitoring: false, reconnectPaused: false },
-      logs: [], app: { version: '1.4.2', platform: 'browser', packaged: false, windowGlass: false, firstRun: false, secureStorage: false },
+      logs: [], app: { version, platform: 'browser', packaged: false, windowGlass: false, firstRun: false, secureStorage: false },
     };
     await context.addInitScript(value => {
       let state = value;
@@ -48,7 +53,7 @@ const root = path.resolve(__dirname, '../..');
         getSnapshot: async () => structuredClone(state),
         onSnapshot: fn => { listeners.add(fn); return () => listeners.delete(fn); },
         setAppearance: async appearance => { state.settings.appearance = appearance; return emit(); },
-        getUpdateState: async () => ({ status: 'idle', currentVersion: '1.4.2' }), onUpdate: () => () => {},
+        getUpdateState: async () => ({ status: 'idle', currentVersion: state.app.version }), onUpdate: () => () => {},
         saveSettings: offline, saveCredentials: offline, completeOnboarding: offline, retryCredentials: offline, connect: offline, disconnect: offline, checkStatus: offline,
         importProfile: offline, removeProfile: offline, exportExample: offline, exportDiagnostics: offline, exportProfile: offline,
         checkForUpdates: offline, openRelease: offline, openPortal: offline, openUrl: offline, clearCredentials: offline,
@@ -68,7 +73,7 @@ const root = path.resolve(__dirname, '../..');
     for (const appearance of ['liquid', 'classic']) {
       await page.evaluate(async value => window.campus.setAppearance(value), appearance);
       await page.waitForTimeout(650);
-      if (!await page.getByText('v1.4.2', { exact: true }).first().isVisible()) throw new Error('Expected v1.4.2 in screenshot');
+      if (!await page.getByText('v' + version, { exact: true }).first().isVisible()) throw new Error('Expected v' + version + ' in screenshot');
       const png = await page.screenshot();
       const webp = await page.evaluate(async data => {
         const image = new Image(); image.src = data; await image.decode();

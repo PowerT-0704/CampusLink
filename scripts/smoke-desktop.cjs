@@ -22,6 +22,19 @@ const http = require('node:http');
       response.setHeader('Content-Type', 'text/html; charset=utf-8');
       response.end('<html><body>Error code: 203 Bad request(2) local-smoke-account local-smoke-secret<script>window.responseExecuted=true</script></body></html>');
     }
+    else if (request.url === '/a79.htm') {
+      response.setHeader('Content-Type', 'text/html; charset=utf-8');
+      response.end(`<html><!--Dr.COMWebLoginID_0.htm--><script>
+        var v46ip='192.0.2.50'; var page_data_encrypt='0'; var enableHttps=0;
+        var jsVersion='4.2.1'; var page={name:'fixture',portal_api:'/eportal/portal/',login_method:0};
+        </script><form><input name="DDDDD"><input name="upass"></form></html>`);
+    }
+    else if (request.url.startsWith('/eportal/portal/page/loadConfig?')) {
+      response.end(JSON.stringify({ result: 1, data: { login_method: 1, account_prefix: 0, account_suffix: '', en_md5: 0, enable_r3: 0 } }));
+    }
+    else if (request.url.startsWith('/drcom/chkstatus')) {
+      response.end(JSON.stringify({ result: 0 }));
+    }
     else if (request.url === '/api/login') { online = true; response.end(JSON.stringify({ success: true })); }
     else if (request.url === '/api/logout') { online = false; response.end(JSON.stringify({ success: true })); }
     else response.end(JSON.stringify({ online }));
@@ -45,7 +58,7 @@ const http = require('node:http');
     settings: { profileId: startupProfile.id, username: '', parameters: { operator: 'campus' }, rememberPassword: false, autoLaunch: false, autoConnect: false, minimizeToTray: true },
     profiles: [startupProfile], credential: null, onboardingComplete: false,
   }));
-  const welcomeEnv = { ...process.env, CAMPUS_LINK_DATA_DIR: welcomeDirectory };
+  const welcomeEnv = { ...process.env, CAMPUS_LINK_TEST_LEGACY_NETWORK: '1', CAMPUS_LINK_DATA_DIR: welcomeDirectory };
   delete welcomeEnv.ELECTRON_RUN_AS_NODE;
   delete welcomeEnv.VITE_DEV_SERVER_URL;
   delete welcomeEnv.CAMPUS_LINK_LEGACY_DATA_DIR;
@@ -71,15 +84,74 @@ const http = require('node:http');
     assert.equal(await welcomeApp.evaluate(({ safeStorage }, encrypted) => safeStorage.decryptString(Buffer.from(encrypted, 'base64')), welcomeSaved.credential.encrypted), 'welcome-secret');
     const fresh = await welcomePage.evaluate(() => window.campus.getSnapshot());
     assert.equal(fresh.settings.profileId, startupProfile.id);
+    assert.equal(fresh.profiles.filter(profile => profile.builtin).length, 6);
     await welcomePage.getByRole('button', { name: '连接方案', exact: false }).first().click();
     const search = welcomePage.getByRole('searchbox', { name: '搜索连接方案' });
     await search.fill('四川');
     await expect(welcomePage.locator('.profile-card')).toHaveCount(1);
     await search.fill('');
-    await expect(welcomePage.getByRole('button', { name: /展开更多内置方案/ })).toBeVisible();
+    await expect(welcomePage.getByRole('button', { name: '展开更多内置方案（5）', exact: true })).toBeVisible();
+    const cards = welcomePage.locator('.profile-card');
+    await expect(cards.filter({ hasText: '重庆大学' })).toHaveCount(0);
+    for (const [query, label] of [
+      ['重庆大学', 'Dr.COM ePortal 认证'],
+      ['西南大学', '锐捷 ePortal 认证'],
+      ['Dr.COM 自动识别', 'Dr.COM 自动识别 · 通用方案'],
+    ]) {
+      await search.fill(query);
+      await expect(cards).toHaveCount(1);
+      await expect(cards).toContainText(label);
+    }
+    for (const query of ['景德镇', '深澜 Srun', '深信服 Portal']) {
+      await search.fill(query);
+      await expect(cards).toHaveCount(0);
+      await expect(welcomePage.getByRole('heading', { name: '没有找到匹配的连接方案' })).toBeVisible();
+    }
+    await search.fill('');
     await welcomePage.screenshot({ path: path.join(root, 'artifacts/welcome-firstrun.png'), fullPage: true });
+
+    const autoProfile = JSON.parse(fs.readFileSync(path.join(root, 'examples', 'drcom-auto.example.json'), 'utf8'));
+    autoProfile.portalDiscovery.url = `${mockOrigin}/drcom-probe`;
+    autoProfile.homepage = autoProfile.portalDiscovery.url;
+    const autoProfilePath = path.join(welcomeDirectory, 'automatic-profile.json');
+    fs.writeFileSync(autoProfilePath, JSON.stringify(autoProfile));
+    await welcomeApp.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+      dialog.showMessageBox = async (_window, options) => { global.__smokeImportConfirmation = options; return { response: 1 }; };
+    }, autoProfilePath);
+    await welcomePage.getByRole('button', { name: '导入连接方案', exact: true }).click();
+    await expect(welcomePage.getByRole('heading', { name: autoProfile.name, exact: true })).toBeVisible();
+    assert.match((await welcomeApp.evaluate(() => global.__smokeImportConfirmation)).detail, /Dr\.COM 自动识别/);
+    assert.equal((await welcomePage.evaluate(() => window.campus.getSnapshot())).settings.profileId, startupProfile.id);
+
+    online = false;
+    await welcomePage.getByRole('button', { name: '连接概览', exact: true }).click();
+    await welcomePage.getByRole('button', { name: '检测网络', exact: true }).click();
+    const profileSelect = welcomePage.getByRole('combobox', { name: '连接方案', exact: true });
+    const options = profileSelect.locator('option');
+    await expect(options.filter({ hasText: '重庆大学' })).toHaveCount(1);
+    await expect(options.filter({ hasText: '西南大学' })).toHaveCount(1);
+    await expect(options.filter({ hasText: '景德镇陶瓷大学' })).toHaveCount(0);
+    await expect(options.filter({ hasText: '北京理工大学' })).toHaveCount(0);
+    await profileSelect.selectOption(autoProfile.id);
+    const manualEntry = `${mockOrigin}/a79.htm`;
+    await welcomePage.getByLabel('认证页（可选）', { exact: true }).fill(manualEntry);
+    await welcomePage.getByLabel('认证端口（可选）', { exact: true }).fill(String(server.address().port));
+    await welcomePage.getByLabel('账号前缀（auto 自动 / none 无）', { exact: true }).fill('none');
+    const beforeRead = requests.length;
+    await welcomePage.getByRole('button', { name: '检测网络', exact: true }).click();
+    await expect.poll(async () => (await welcomePage.evaluate(() => window.campus.getSnapshot())).connection.message).toContain('已识别 Dr.COM ePortal v4');
+    const checked = await welcomePage.evaluate(() => window.campus.getSnapshot());
+    assert.equal(checked.settings.parameters.portalUrl, manualEntry);
+    assert.equal(checked.connection.status, 'idle');
+    const portalReads = requests.slice(beforeRead);
+    assert.ok(portalReads.some(request => request.path === '/a79.htm'));
+    assert.ok(portalReads.some(request => request.path.startsWith('/eportal/portal/page/loadConfig?')));
+    assert.ok(portalReads.every(request => !request.body && !/\/(?:login|logout)(?:\?|$)/.test(request.path)));
   } finally { await welcomeApp.close().catch(() => {}); }
-  const env = { ...process.env, CAMPUS_LINK_DATA_DIR: dataDirectory };
+  online = true;
+  requests.length = 0;
+  const env = { ...process.env, CAMPUS_LINK_TEST_LEGACY_NETWORK: '1', CAMPUS_LINK_DATA_DIR: dataDirectory };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.VITE_DEV_SERVER_URL;
   delete env.CAMPUS_LINK_LEGACY_DATA_DIR;
@@ -159,13 +231,14 @@ const http = require('node:http');
     assert.deepEqual(JSON.parse(fs.readFileSync(exportPath, 'utf8')), JSON.parse(fs.readFileSync(path.join(root, 'examples/ruijie-campus.example.json'), 'utf8')));
     // Per-card exports must be actual, re-importable definitions, not examples
     // or public snapshots that omit protocol configuration.
-    for (const [name, protocol] of [['四川大学 · 锐捷 ePortal', 'ruijie'], ['贵州轻工职业大学', 'drcom']]) {
+    for (const [name, protocol] of [['重庆大学 · Dr.COM ePortal', 'drcom-eportal'], ['四川大学 · 锐捷 ePortal', 'ruijie'], ['贵州轻工职业大学', 'drcom']]) {
       await page.getByRole('button', { name: `导出${name}方案 JSON`, exact: true }).click();
       await expect.poll(() => JSON.parse(fs.readFileSync(exportPath, 'utf8')).protocol).toBe(protocol);
       const exported = JSON.parse(fs.readFileSync(exportPath, 'utf8'));
       assert.equal(exported.id.startsWith('builtin-'), false);
       assert.deepEqual(require('../electron/profiles.cjs').parseProfile(JSON.stringify(exported)), exported);
       if (protocol === 'ruijie') assert.ok(exported.ruijie.publicKey.modulus);
+      if (protocol === 'drcom-eportal') assert.deepEqual(exported.drcomEportal, { variant: 'portal-v4', apiPort: 801, dialect: 'cqu' });
     }
     await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, exportPath);
     await page.getByRole('button', { name: '导入连接方案', exact: true }).click();
@@ -265,6 +338,8 @@ const http = require('node:http');
     await page.getByRole('button', { name: '应用设置', exact: true }).click();
     await page.getByRole('button', { name: '管理账号密码', exact: true }).click();
     await expect(page.getByRole('dialog', { name: '管理账号与密码' })).toBeVisible();
+    await page.getByRole('button', { name: '修改账号', exact: true }).click();
+    await expect(page.getByLabel('校园网账号', { exact: true })).toBeFocused();
     await page.getByLabel('校园网账号', { exact: true }).fill('managed-account');
     await page.getByLabel('登录密码', { exact: true }).fill('managed-secret');
     await page.screenshot({ path: path.join(root, 'artifacts/password-manager.png') });
@@ -328,6 +403,43 @@ const http = require('node:http');
     const liquidGlider = await page.locator('.nav-glider').boundingBox();
     const liquidActive = await page.locator('.nav-item.active').boundingBox();
     assert.ok(liquidGlider && liquidActive && Math.abs(liquidGlider.y - liquidActive.y) <= 2, '导航滑块与激活项对齐（液态）');
+
+    const navigation = page.getByRole('navigation', { name: '主导航' });
+    const glassLayers = page.locator('.lg-panel, .lg-topbar');
+    assert.equal(await page.locator('.lg-panel .lg-panel-inner').count(), 0, '玻璃与导航位于独立层');
+    await glassLayers.evaluateAll(layers => { layers.forEach(layer => { layer.dataset.smokeReuse = 'true'; }); });
+    await navigation.getByRole('button', { name: '连接方案', exact: true }).focus();
+    await page.keyboard.press('Enter');
+    await expect(navigation.getByRole('button', { name: '连接方案', exact: true })).toBeFocused();
+    await expect(navigation.getByRole('button', { name: '连接方案', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('.breadcrumb strong')).toHaveText('连接方案');
+    await navigation.evaluate(nav => {
+      for (const label of ['活动日志', '连接概览', '开发日志']) {
+        nav.querySelector('button[aria-label="' + label + '"]').click();
+      }
+    });
+    await expect(navigation.getByRole('button', { name: '开发日志', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('.breadcrumb strong')).toHaveText('开发日志');
+    const journalEntry = page.locator('.journal-entry').filter({ hasText: 'v1.5.0' }).first();
+    await expect(journalEntry).toContainText('Windows 监听网口、地址和路由变化');
+    await expect(journalEntry).toContainText('拔线后恢复 Wi-Fi 识别');
+    await expect(journalEntry).toContainText('更新界面和网络助手');
+    await expect(page.locator('.lg-panel[data-smoke-reuse], .lg-topbar[data-smoke-reuse]')).toHaveCount(2);
+
+    const sliderOffset = () => page.locator('.nav-glider').evaluate(glider => {
+      const active = glider.parentElement.querySelector('[aria-current="page"]');
+      return Math.abs(glider.getBoundingClientRect().y - active.getBoundingClientRect().y);
+    });
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1240, 800));
+    await expect.poll(sliderOffset).toBeLessThanOrEqual(2);
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 720));
+    await expect.poll(sliderOffset).toBeLessThanOrEqual(2);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await navigation.getByRole('button', { name: '应用设置', exact: true }).click();
+    await expect(page.locator('.breadcrumb strong')).toHaveText('应用设置');
+    assert.equal(await page.locator('.nav-glider').evaluate(element => getComputedStyle(element).transitionDuration), '0s');
+    assert.ok(await sliderOffset() <= 2);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     assert.equal((await page.evaluate(() => window.campus.getSnapshot())).app.windowGlass, glassSupported);
     if (glassSupported) console.log('background color (liquid):', await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBackgroundColor()));
     await page.screenshot({ path: path.join(root, 'artifacts/liquid-settings.png') });

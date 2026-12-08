@@ -11,8 +11,9 @@
    面板规则不加 :root 作用域：这些元素仅在液态模式下渲染，且必须在组件测量前就位，
    否则库会读到错误的位置/圆角并写入内联样式（时序陷阱）。 */
 :root[data-appearance="liquid"] .sidebar { background: transparent; border-right: 0; padding: 0; }
-.lg-panel { position: absolute; inset: 8px; border-radius: 20px; background: transparent; box-shadow: 0 26px 60px rgba(23, 60, 45, 0.18); overflow: hidden; }
-.lg-panel-inner { display: flex; flex-direction: column; box-sizing: border-box; padding: 26px 10px 10px; height: 100%; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; }
+.lg-panel, .lg-panel-inner { position: absolute; inset: 8px; border-radius: 20px; }
+.lg-panel { background: transparent; box-shadow: 0 26px 60px rgba(23, 60, 45, 0.18); overflow: hidden; pointer-events: none; }
+.lg-panel-inner { z-index: 1; transform: translateZ(0); display: flex; flex-direction: column; box-sizing: border-box; padding: 26px 10px 10px; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; }
 .lg-panel-inner::-webkit-scrollbar { width: 0; }
 
 /* —— 贯通顶栏：与侧边栏同款玻璃，从侧边栏右缘开始、与侧边栏相接但互不重叠 ——
@@ -50,12 +51,12 @@
 .lg-switch.on .lg-switch-thumb { transform: translateX(71px); }
 
 /* —— 界面外观切换过场动画（仅手动切换时由临时类触发）—— */
-.appearance-enter-liquid .lg-panel, .appearance-enter-liquid .lg-topbar { animation: lg-enter-in 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+.appearance-enter-liquid .lg-panel, .appearance-enter-liquid .lg-panel-inner, .appearance-enter-liquid .lg-topbar { animation: lg-enter-in 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
 .appearance-enter-classic .sidebar { animation: lg-enter-fade 0.22s ease-out; }
 @keyframes lg-enter-in { from { opacity: 0; transform: translateX(-16px); } to { opacity: 1; transform: none; } }
 @keyframes lg-enter-fade { from { opacity: 0.4; transform: translateX(-6px); } to { opacity: 1; transform: none; } }
 
 @media (prefers-reduced-motion: reduce) {
   .lg-switch-thumb { transition: none; }
-  .appearance-enter-liquid .lg-panel, .appearance-enter-liquid .lg-topbar, .appearance-enter-classic .sidebar { animation: none; }
+  .appearance-enter-liquid .lg-panel, .appearance-enter-liquid .lg-panel-inner, .appearance-enter-liquid .lg-topbar, .appearance-enter-classic .sidebar { animation: none; }
 }
