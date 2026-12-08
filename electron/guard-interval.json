@@ -1,0 +1,5 @@
+{
+  "min": 3,
+  "max": 3600,
+  "defaultSeconds": 10
+}

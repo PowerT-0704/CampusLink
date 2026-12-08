@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
-const { versionFromTag, assertVersions, artifactNames, macSigning } = require('./config.cjs');
+const { versionFromTag, assertVersions, releaseTargets, artifactNames, macSigning } = require('./config.cjs');
 const { validateRef } = require('./validate-ref.cjs');
 const { prepareAssets, releaseNotes } = require('./publish.cjs');
 
@@ -46,7 +46,7 @@ test('release ref must exist, match its version and belong to main; manual workf
   fs.writeFileSync(path.join(cwd, 'package-lock.json'), JSON.stringify({ version: '1.1.0', packages: { '': { version: '1.1.0' } } }));
   git('add', '.'); git('-c', 'commit.gpgsign=false', 'commit', '-m', 'release fixture');
   const sha = git('rev-parse', 'HEAD'); git('update-ref', 'refs/remotes/origin/main', sha); git('tag', 'v1.1.0');
-  assert.deepEqual(validateRef({ cwd, event: 'push', ref: 'refs/tags/v1.1.0' }), { release: 'true', tag: 'v1.1.0', sha, version: '1.1.0' });
+  assert.deepEqual(validateRef({ cwd, event: 'push', ref: 'refs/tags/v1.1.0' }), { release: 'true', tag: 'v1.1.0', sha, version: '1.1.0', matrix: JSON.stringify({ include: releaseTargets('1.1.0') }) });
   assert.equal(validateRef({ cwd, event: 'workflow_dispatch', ref: 'refs/heads/main', inputTag: 'v1.1.0' }).sha, sha);
   assert.throws(() => validateRef({ cwd, event: 'workflow_dispatch', ref: 'refs/heads/other', inputTag: 'v1.1.0' }));
   assert.throws(() => validateRef({ cwd, event: 'workflow_dispatch', ref: 'refs/heads/main', inputTag: 'main' }));
@@ -55,9 +55,9 @@ test('release ref must exist, match its version and belong to main; manual workf
   git('tag', '-f', 'v1.1.0'); assert.throws(() => validateRef({ cwd, event: 'push', ref: 'refs/tags/v1.1.0' }));
 });
 
-function assetFixture(t) {
-  const directory = temporary(t), sha = 'a'.repeat(40), version = '1.1.0';
-  for (const [platform, arch] of [['win', 'x64'], ['mac', 'x64'], ['mac', 'arm64']]) {
+function assetFixture(t, version = '1.1.0') {
+  const directory = temporary(t), sha = 'a'.repeat(40);
+  for (const { platform, arch } of releaseTargets(version)) {
     const files = artifactNames(version, platform, arch);
     for (const file of files) fs.writeFileSync(path.join(directory, file), `fixture ${file}`);
     fs.writeFileSync(path.join(directory, `build-${platform}-${arch}.json`), JSON.stringify({ version, sourceCommit: sha, platform, arch, files, signing: 'unsigned', notarized: false }));
@@ -74,6 +74,19 @@ test('publish assembly requires all platforms, records unsigned status and gener
   for (const line of sums) { const [hash, file] = line.split('  '); assert.equal(hash, crypto.createHash('sha256').update(fs.readFileSync(path.join(directory, file))).digest('hex')); }
   const notes = releaseNotes(version, result.builds);
   assert.match(notes, /未签名、未公证/); assert.match(notes, /不代表已完成 macOS 真机/);
+});
+
+test('v1.5.2 publishes only Windows while later versions still build three platforms', t => {
+  assert.deepEqual(releaseTargets('1.5.2'), [{ runner: 'windows-latest', platform: 'win', arch: 'x64' }]);
+  assert.deepEqual(releaseTargets('1.5.3').map(({ platform, arch }) => [platform, arch]), [['win', 'x64'], ['mac', 'x64'], ['mac', 'arm64']]);
+  const { directory, version, sha } = assetFixture(t, '1.5.2');
+  const { assets, builds } = prepareAssets(directory, version, sha);
+  assert.deepEqual(assets, ['Campus-Link-Glass-Setup-1.5.2.exe', 'build-info.json', 'SHA256SUMS.txt']);
+  assert.equal(builds.length, 1);
+  assert.doesNotMatch(releaseNotes(version, builds), /macOS/);
+  const extra = assetFixture(t, '1.5.2');
+  fs.writeFileSync(path.join(extra.directory, 'Campus-Link-1.5.2-mac-x64.dmg'), 'unexpected Mac artifact');
+  assert.throws(() => prepareAssets(extra.directory, extra.version, extra.sha), /Unexpected/);
 });
 
 test('missing, foreign or unexpected assets cannot be published', t => {

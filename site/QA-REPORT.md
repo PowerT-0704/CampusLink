@@ -1,5 +1,9 @@
 # 岚连 Campus Link 官网验收记录
 
+## v1.5.2
+
+本地官网展示 Windows v1.5.2，Intel Mac 与 Apple Silicon 下载入口标注 v1.5.0。两张客户端预览使用 v1.5.2 源码和离线测试数据生成。`node site/qa/check.cjs` 已通过五种窗口尺寸、资源、键盘、外观切换、禁用脚本、减少动态效果及动画库失效降级检查，页面错误为 0。
+
 ## v1.5.0
 
 本地站点更新了版本、功能说明和三个安装包入口。两张客户端预览图使用 v1.5.0 源码和内存测试数据重新生成。使用 `node site/qa/capture-client.cjs` 可重制图片，使用 `node site/qa/check.cjs` 可验证五种窗口尺寸、键盘操作、图片、外观切换、禁用脚本及减少动态效果。正式下载与 SHA-256 校验见 [v1.5.0 Release](https://github.com/PowerT-0704/CampusLink/releases/tag/v1.5.0)。

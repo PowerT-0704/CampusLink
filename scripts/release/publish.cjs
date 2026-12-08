@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
-const { artifactNames, versionFromTag } = require('./config.cjs');
+const { artifactNames, versionFromTag, releaseTargets } = require('./config.cjs');
 
 function prepareAssets(directory, version, sha) {
   if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('A verified source commit is required.');
@@ -18,7 +18,7 @@ function prepareAssets(directory, version, sha) {
     if (!stat.isFile() || !stat.size) throw new Error(`Artifact must be a nonempty regular file: ${filename}`);
     return fs.readFileSync(file);
   };
-  for (const [platform, arch] of [['win', 'x64'], ['mac', 'x64'], ['mac', 'arm64']]) {
+  for (const { platform, arch } of releaseTargets(version)) {
     const filename = `build-${platform}-${arch}.json`;
     expected.add(filename);
     const metadata = JSON.parse(readFile(filename));
@@ -43,7 +43,8 @@ function prepareAssets(directory, version, sha) {
 
 function releaseNotes(version, builds, generatedNotes = '', { authored = false } = {}) {
   const mac = builds.filter(item => item.platform === 'mac').map(item => `- macOS ${item.arch}：${item.signing === 'unsigned' ? '未签名、未公证' : item.notarized ? '使用 Developer ID 签名，并已完成构建公证步骤' : '使用 Developer ID 签名，未公证'}。`);
-  if (authored) return [generatedNotes.trim(), '', '## 本次构建签名记录', '', '- Windows x64：未签名。', ...mac, '', '源码提交及校验值见随版本提供的 `build-info.json` 和 `SHA256SUMS.txt`。', ''].join('\n');
+  const windowsOnly = releaseTargets(version).length === 1;
+  if (authored || windowsOnly) return [generatedNotes.trim(), '', '## 本次构建签名记录', '', '- Windows x64：未签名。', ...mac, '', '源码提交及校验值见随版本提供的 `build-info.json` 和 `SHA256SUMS.txt`。', ''].join('\n');
   const changes = version === '1.1.0' ? [
     '## 本版更新', '',
     '- 新增断线自动重连：成功认证或确认在线后持续检测，只在明确离线时使用本次会话或已保存的凭据重连。',
@@ -83,8 +84,9 @@ function main() {
   else gh('release', 'edit', tag, '--title', `岚连 Campus Link ${tag}`, '--notes-file', notes);
   gh('release', 'upload', tag, ...assets.map(file => path.join(directory, file)), '--clobber');
   // A failed upload leaves a recoverable draft instead of a partial public release.
-  gh('release', 'edit', tag, '--draft=false');
-  console.log(`Published ${tag} with all five installers, build information and checksums.`);
+  const latest = releaseTargets(version).length === 1 ? ['--latest=false'] : [];
+  gh('release', 'edit', tag, '--draft=false', ...latest);
+  console.log(`Published ${tag} with ${builds.flatMap(build => build.files).length} installer asset(s), build information and checksums.`);
 }
 
 if (require.main === module) { try { main(); } catch (error) { console.error(error.message); process.exitCode = 1; } }

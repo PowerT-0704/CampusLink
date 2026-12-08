@@ -66,11 +66,34 @@ test('old settings migrate to optional reconnection defaults and interval is val
   assert.equal(service.settings.autoReconnect, true);
   assert.equal(service.settings.reconnectIntervalSeconds, 10);
   assert.equal(clock.count, 0);
-  for (const value of [4, 3601, 2.5, '30', null]) assert.throws(() => service.saveSettings({ reconnectIntervalSeconds: value }), /5 至 3600/);
+  for (const value of [2, 3601, 2.5, '30', null]) assert.throws(() => service.saveSettings({ reconnectIntervalSeconds: value }), /3 至 3600/);
   assert.throws(() => service.saveSettings({ autoReconnect: 'true' }), /设置值/);
-  service.saveSettings({ reconnectIntervalSeconds: 5 });
+  for (const seconds of [3, 4]) {
+    service.saveSettings({ reconnectIntervalSeconds: seconds });
+    const saved = JSON.parse(fs.readFileSync(service.file, 'utf8'));
+    assert.equal(saved.settings.reconnectIntervalSeconds, 5);
+    assert.equal(saved.shortReconnectIntervalSeconds, seconds);
+    assert.equal(fixture(t, async () => ({ online: true }), saved).service.settings.reconnectIntervalSeconds, seconds);
+  }
   service.saveSettings({ reconnectIntervalSeconds: 3600 });
+  assert.equal(JSON.parse(fs.readFileSync(service.file, 'utf8')).shortReconnectIntervalSeconds, undefined);
   assert.equal(service.settings.reconnectIntervalSeconds, 3600);
+});
+
+test('efficiency mode defaults off and persists without changing the legacy settings shape', t => {
+  const operation = async () => ({ online: true });
+  const { service } = fixture(t, operation);
+  const previous = service.settings;
+  assert.equal(previous.efficiencyMode, false);
+  assert.throws(() => service.saveSettings({ efficiencyMode: 'true' }), /设置值/);
+  service.saveSettings({ efficiencyMode: true });
+  const saved = JSON.parse(fs.readFileSync(service.file, 'utf8'));
+  assert.equal(saved.efficiencyMode, true);
+  assert.equal(Object.hasOwn(saved.settings, 'efficiencyMode'), false);
+  const { service: restarted } = fixture(t, operation, saved);
+  assert.deepEqual(restarted.settings, { ...previous, efficiencyMode: true });
+  restarted.saveSettings({ efficiencyMode: false });
+  assert.equal(JSON.parse(fs.readFileSync(restarted.file, 'utf8')).efficiencyMode, undefined);
 });
 
 test('an offline or unknown startup never starts first login solely because reconnection is enabled', async t => {

@@ -1,13 +1,13 @@
 # Windows / macOS 构建与发布
 
-开发者：**NingMeng123**。发布工作流为 [release.yml](../.github/workflows/release.yml)，仓库为 [CampusLink](https://github.com/65658dsf/CampusLink)。
+CDUTYB 专版由 PowerT-0704 维护，Campus Link 原作者为 NingMeng123。发布工作流为 [release.yml](../.github/workflows/release.yml)，发布仓库为 [PowerT-0704/CampusLink](https://github.com/PowerT-0704/CampusLink)。
 
 ## 触发方式
 
 | 事件 | 执行内容 |
 | --- | --- |
 | 推送 `main`、面向 `main` 的 PR | Linux 单元测试、发布脚本测试、类型检查和界面构建；不发布安装包 |
-| 推送 `v*` 标签 | 校验标签与版本，再构建全部平台并统一创建 Release |
+| 推送 `v*` 标签 | 校验标签与版本，再按版本配置构建并创建 Release |
 | 手动 Run workflow | 必须选择 `main`，输入已存在的版本标签；执行相同的完整发布流程 |
 
 正式标签采用 `v主版本.次版本.修订版本`，例如 `v1.1.0`，当前流程不接受预发布后缀、分支名、任意 SHA 或 Git 修订表达式。标签指向的提交必须可以从远程 `main` 到达；标签版本必须与该提交的 `package.json.version`、`package-lock.json.version` 和锁文件根包版本全部一致。后续任务固定检出通过校验的提交，不使用构建期间可能变化的分支头。
@@ -28,22 +28,22 @@ git push origin v1.1.0
 
 ## 构建与发布分工
 
-Linux 校验通过后，以下三个原生 runner 并行构建：
+Linux 校验通过后，按对应版本的目标配置启动构建。v1.5.2 仅启用 Windows x64，GitHub 的全平台 Latest 保留 v1.5.0。其他新版本默认使用下列三个原生 runner。
 
 | 系统与架构 | Runner | 安装产物（以 1.1.0 为例） |
 | --- | --- | --- |
-| Windows x64 | `windows-latest` | `Campus-Link-Setup-1.1.0.exe`，NSIS 安装程序 |
+| Windows x64 | `windows-latest` | `Campus-Link-Glass-Setup-1.1.0.exe`，NSIS 安装程序 |
 | Intel Mac x64 | `macos-15-intel` | `Campus-Link-1.1.0-mac-x64.dmg`、同名 `.zip` |
 | Apple Silicon arm64 | `macos-15` | `Campus-Link-1.1.0-mac-arm64.dmg`、同名 `.zip` |
 
 架构显式写入矩阵与 macOS 文件名，避免不同架构互相覆盖。macOS runner 名称依据 GitHub 的架构列表选择，而不是假定 `macos-latest` 始终为 Intel。[GitHub runner 规格](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
 
-所有打包调用均带 `--publish never`。矩阵任务只有 `contents: read`，只上传本次运行的 Actions artifact；Windows 任务在打包前运行桌面集成检查。所有平台成功后，独立 `publish` 任务才获得 `contents: write`，通过 `GH_TOKEN: ${{ github.token }}` 调用 GitHub CLI。无需配置个人访问令牌，令牌不写入配置文件。
+所有打包调用均带 `--publish never`。矩阵任务只有 `contents: read`，只上传本次运行的 Actions artifact；Windows 任务在打包前运行桌面集成检查。本次版本配置的目标全部成功后，独立 `publish` 任务才获得 `contents: write`，通过 `GH_TOKEN: ${{ github.token }}` 调用 GitHub CLI。无需配置个人访问令牌，令牌不写入配置文件。
 
-发布前再次核对远程标签指向，校验五个安装文件及其版本、架构、源码提交记录。发布任务先创建草稿，上传全部产物后才公开；上传中途失败留下草稿。发布资产还包含：
+发布前再次核对远程标签指向，校验本次版本要求的安装文件及其版本、架构和源码提交。发布任务先创建草稿，上传全部产物后才公开；上传中途失败留下草稿。发布资产还包含：
 
 - `build-info.json`：版本、源码提交、各架构签名及公证步骤状态。
-- `SHA256SUMS.txt`：五个安装文件和 `build-info.json` 的 SHA-256。
+- `SHA256SUMS.txt`：本次安装文件和 `build-info.json` 的 SHA-256。
 
 发布时优先使用对应版本的 `docs/releases-v版本号.md`，例如 [v1.1.2 发布说明](releases-v1.1.2.md)，并附加本次构建的实际签名状态。没有对应文件时使用 GitHub 自动生成的变更记录及默认平台说明。
 

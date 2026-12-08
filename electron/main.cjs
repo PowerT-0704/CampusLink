@@ -29,6 +29,9 @@ if (isPrimary) {
   }
 }
 let win = null;
+let windowReady = false;
+let showOnReady = false;
+let windowReleaseBlocked = true;
 let tray = null;
 let service = null;
 let networkWatcher = null;
@@ -81,6 +84,7 @@ function registerIpc() {
     return handler(...args);
   });
   handle('getSnapshot', () => service.snapshot());
+  handle('getPortalOverview', (id, refresh) => win.isVisible() && !win.isMinimized() ? service.getPortalOverview(id, refresh) : null);
   handle('getUpdateState', () => updates.snapshot());
   handle('checkForUpdates', () => updates.check());
   handle('openRelease', () => shell.openExternal(safeReleaseUrl(updates.snapshot().releaseUrl)));
@@ -207,6 +211,9 @@ function registerIpc() {
     const url = safeUrl(value, '外部链接');
     await shell.openExternal(url.href);
   });
+  ipcMain.on('campus:setWindowReleaseBlocked', (event, blocked) => {
+    if (trusted(event) && typeof blocked === 'boolean') windowReleaseBlocked = blocked;
+  });
   handle('windowAction', action => {
     if (action === 'minimize') win.minimize();
     else if (action === 'maximize') win.isMaximized() ? win.unmaximize() : win.maximize();
@@ -225,7 +232,20 @@ function iconImage() {
   for (let i = 0; i < pixels.length; i += 4) { pixels[i] = 220; pixels[i + 1] = 100; pixels[i + 2] = 66; pixels[i + 3] = 255; }
   return nativeImage.createFromBitmap(pixels, { width: 16, height: 16 });
 }
-function showWindow() { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } }
+function showWindow() {
+  if (!service || quitting) return;
+  if (!win || win.isDestroyed()) {
+    createWindow(true);
+    return;
+  }
+  if (!windowReady) {
+    showOnReady = true;
+    return;
+  }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
 async function checkUpdatesAfterConnection() {
   const generation = ++updateConnectionGeneration;
   clearTimeout(updateRetry);
@@ -308,29 +328,41 @@ function configureSession() {
     callback({ responseHeaders: { ...details.responseHeaders, 'Content-Security-Policy': [csp] } });
   });
 }
-function createWindow() {
-  win = new BrowserWindow({
+function createWindow(visibleAtStart) {
+  windowReady = false;
+  showOnReady = visibleAtStart;
+  windowReleaseBlocked = true;
+  const window = new BrowserWindow({
     width: 1260, height: 850, minWidth: 1000, minHeight: 720, show: false, frame: false,
     title: '岚连 · CDUTYB 专版', backgroundColor: '#f6f7fb', icon: iconImage(),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, allowRunningInsecureContent: false, spellcheck: false, devTools: !app.isPackaged },
   });
-  if (process.platform !== 'darwin') win.setMenu(null);
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('will-navigate', event => event.preventDefault());
-  win.webContents.on('will-attach-webview', event => event.preventDefault());
-  win.once('ready-to-show', () => {
-    const openedAtLogin = process.argv.includes('--autostart') || (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin);
-    if (!openedAtLogin) win.show();
+  win = window;
+  if (process.platform !== 'darwin') window.setMenu(null);
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.on('will-navigate', event => event.preventDefault());
+  window.webContents.on('will-attach-webview', event => event.preventDefault());
+  window.once('ready-to-show', () => {
+    windowReady = true;
+    if (showOnReady && !quitting) window.show();
   });
-  win.on('focus', () => { if (service) void service.refreshStatus().catch(() => {}); });
-  win.on('close', event => {
-    if (!quitting && service.settings.minimizeToTray && tray) { event.preventDefault(); win.hide(); }
-    else quitting = true;
+  window.on('focus', () => { if (service) void service.refreshStatus().catch(() => {}); });
+  window.on('close', event => {
+    if (quitting || !service.settings.minimizeToTray || !tray || tray.isDestroyed()) {
+      quitting = true;
+      return;
+    }
+    event.preventDefault();
+    if (process.platform === 'win32' && service.settings.efficiencyMode && windowReady && !windowReleaseBlocked && !service.busy && !service.refreshing) {
+      window.destroy();
+    } else {
+      window.hide();
+    }
   });
-  win.on('closed', () => { win = null; });
-  win.webContents.once('did-finish-load', () => { if (app.isPackaged && !quitting) void updates.check(); });
-  if (devUrl) win.loadURL(devUrl.href); else win.loadFile(indexPath);
+  window.on('closed', () => { win = null; });
+  if (devUrl) window.loadURL(devUrl.href); else window.loadFile(indexPath);
   applyWindowGlass();
+  return window;
 }
 
 if (!isPrimary) app.quit();
@@ -369,7 +401,10 @@ else {
     if (process.platform === 'darwin') Menu.setApplicationMenu(Menu.buildFromTemplate([
       { role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' },
     ]));
-    configureSession(); registerIpc(); createWindow();
+    configureSession(); registerIpc();
+    const openedAtLogin = process.argv.includes('--autostart') || (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin);
+    const initialWindow = createWindow(!openedAtLogin);
+    initialWindow.webContents.once('did-finish-load', () => { if (app.isPackaged && !quitting) void updates.check(); });
     tray = new Tray(iconImage().resize({ width: 20, height: 20 }));
     tray.on('double-click', showWindow);
     service.on('snapshot', snapshot => {

@@ -37,9 +37,9 @@ function fixture(t, { stored = true, startup = true } = {}) {
     request: async (url, options) => { sent.push({ url, options }); return ''; },
   });
   const services = [];
-  const create = (network = current) => {
+  const create = (network = current, platform = process.platform) => {
     const service = new CampusService({
-      directory, network,
+      directory, network, platform,
       safeStorage: { isEncryptionAvailable: () => true, decryptString: value => value.toString() },
       setTimer: callback => { const timer = { callback }; timers.add(timer); return timer; },
       clearTimer: timer => timers.delete(timer),
@@ -57,6 +57,69 @@ function fixture(t, { stored = true, startup = true } = {}) {
   t.after(() => { for (const service of services) service.dispose(); fs.rmSync(directory, { recursive: true, force: true }); });
   return { create, driver, current, calls, delays, timers, sent, setOnline: value => { online = value; }, setFailures: value => { failures = value; } };
 }
+
+test('first-run preferences can be saved without credentials and restore on restart', t => {
+  const f = fixture(t);
+  const service = f.create();
+  assert.throws(() => service.completeOnboarding({ skip: true, networkMode: 'invalid', reconnectIntervalSeconds: 3 }), /接入模式/);
+  assert.throws(() => service.completeOnboarding({ skip: true, networkMode: 'wireless', reconnectIntervalSeconds: 2 }), /检测间隔/);
+  const saved = service.completeOnboarding({ skip: true, networkMode: 'wireless', reconnectIntervalSeconds: 3 });
+  assert.equal(saved.network.mode, 'wireless');
+  assert.equal(saved.settings.reconnectIntervalSeconds, 3);
+  assert.equal(saved.app.firstRun, false);
+  assert.equal(saved.hasPassword, true);
+  const restored = f.create();
+  assert.equal(restored.snapshot().network.mode, 'wireless');
+  assert.equal(restored.settings.reconnectIntervalSeconds, 3);
+});
+
+test('CDUTYB overview is requested on demand once per session and ignores results after switching networks', async t => {
+  const f = fixture(t, { stored: false, startup: false });
+  const service = f.create(f.current, 'win32');
+  const requests = [];
+  let release;
+  let started;
+  let waitOnSummary = false;
+  f.current.request = async (url, options) => {
+    assert.equal(options.captureDiagnostics, false);
+    requests.push({ path: url.pathname, method: options.method });
+    if (url.pathname === '/') {
+      options.onResponse({ status: 302, location: '/eportal/success.jsp?userIndex=synthetic-session', setCookies: [] });
+      return '';
+    }
+    if (url.pathname === '/eportal/success.jsp') return '<html>模拟已上线</html>';
+    assert.equal(url.searchParams.get('method'), 'getOnlineUserInfo');
+    assert.deepEqual([...new URLSearchParams(options.body)], [['userIndex', 'synthetic-session']]);
+    if (waitOnSummary) await new Promise(resolve => { release = resolve; started(); });
+    return JSON.stringify({
+      result: 'SUCCESS', userName: '测试同学',
+      ballInfo: JSON.stringify([{ displayName: '在线设备', value: '3', url: 'http://example.invalid/?password=private' }]),
+      password: 'synthetic-credential',
+    });
+  };
+  f.setOnline(true);
+  await service.checkStatus();
+  assert.equal(requests.length, 0);
+  const { portalSessionId } = service.snapshot();
+  assert.ok(portalSessionId);
+  const expected = { status: 'ready', name: '测试同学', deviceCount: 3 };
+  assert.deepEqual(await Promise.all([service.getPortalOverview(portalSessionId, false), service.getPortalOverview(portalSessionId, false)]), [expected, expected]);
+  assert.deepEqual(await service.getPortalOverview(portalSessionId, false), expected);
+  assert.equal(requests.filter(call => call.method === 'POST').length, 1);
+  assert.doesNotMatch(JSON.stringify(service.snapshot()), /测试同学|synthetic-session|synthetic-credential/);
+
+  waitOnSummary = true;
+  const pending = new Promise(resolve => { started = resolve; });
+  const reading = service.getPortalOverview(portalSessionId, true);
+  await pending;
+  f.driver.rows = [hotspot];
+  f.driver.wireConnected = false;
+  await service.onNetworkChanged();
+  release();
+  assert.equal(await reading, null);
+  assert.equal(await service.getPortalOverview(portalSessionId, true), null);
+  assert.equal(service.snapshot().portalSessionId, undefined);
+});
 
 test('unknown wireless networks probe once, without credentials, and parked startup does not issue login', async t => {
   const f = fixture(t, { stored: false });

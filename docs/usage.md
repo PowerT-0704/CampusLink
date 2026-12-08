@@ -1,21 +1,21 @@
-# 岚连 Campus Link · CDUTYB 专版 v1.5.0 使用指南
+# 岚连 Campus Link · CDUTYB 专版使用指南
 
-面向 Windows 和 macOS 的校园网认证工具，使用 Electron、React 和 TypeScript 构建。v1.5.0 默认启用液态玻璃外观，可随时切换经典界面；提供连接状态、系统托盘、可配置的开机自启动，以及通过 JSON 导入的校园网连接方案。
+面向 Windows 和 macOS 的校园网认证工具，使用 Electron、React 和 TypeScript 构建。新安装默认启用液态玻璃外观，可随时切换经典。Windows 当前发行版为 v1.5.2，macOS 为 v1.5.0。
 
 默认选中成都理工大学（宜宾校区）的锐捷 ePortal Web 方案。展开“更多内置方案”可找到四川大学、贵州轻工职业大学、重庆大学、西南大学和 Dr.COM 自动识别通用方案。其他学校可导入匹配的 JSON 方案。内置方案优先通过 `http://www.msftconnecttest.com/redirect` 只读探测当前网络的真实认证地址，原有学校地址保留为已知回退入口。本工具是独立的校园网辅助工具，与学校或认证服务商没有官方隶属关系。
 
 专版维护者：**[PowerT-0704](https://github.com/PowerT-0704)** · 上游作者：**[NingMeng123](https://github.com/65658dsf)**
 
-[上游在线使用文档与方案制作教程](https://campuslink.xzncraft.cn/)。专版更新见 [v1.5.0 发布说明](releases-v1.5.0.md)。
+[上游在线使用文档与方案制作教程](https://campuslink.xzncraft.cn/)。专版更新见 [v1.5.2 发布说明](releases-v1.5.2.md)。
 
 本仓库 [CampusLink](https://github.com/PowerT-0704/CampusLink) 保存专版桌面客户端源码、认证适配器和自动化测试；[`site/`](../site/README.md) 提供独立静态项目官网。上游独立仓库 [CampusLinkPages](https://github.com/65658dsf/CampusLinkPages) 保存上游 Vue 文档网站源码。
 
 ## 安装和首次连接
 
-在本项目 [v1.5.0 GitHub Releases](https://github.com/PowerT-0704/CampusLink/releases/tag/v1.5.0) 按系统和处理器选择安装包：
+按系统和处理器选择安装包。 [Windows v1.5.2 Release](https://github.com/PowerT-0704/CampusLink/releases/tag/v1.5.2) · [macOS v1.5.0 Release](https://github.com/PowerT-0704/CampusLink/releases/tag/v1.5.0)
 
 ```text
-Campus-Link-Glass-Setup-1.5.0.exe    Windows x64
+Campus-Link-Glass-Setup-1.5.2.exe    Windows x64
 Campus-Link-1.5.0-mac-x64.dmg        Intel Mac
 Campus-Link-1.5.0-mac-arm64.dmg      Apple Silicon Mac
 ```
@@ -40,10 +40,11 @@ macOS 同时提供相应架构的 ZIP。DMG 打开后将应用拖入“应用程
 | 开机自启动 | 在“连接偏好”或“应用设置”中开启；需要安装后的桌面版本，macOS 还受签名及系统登录项许可影响 |
 | 启动后自动连接 | 先保存账号密码，再单独开启；会先查询认证状态 |
 | 断线自动重连 | 默认开启，成功认证或确认在线后开始守护；明确离线时用可用凭据尝试恢复 |
-| 检测间隔 | 应用设置中配置 5–3600 秒，新用户默认 10 秒，已有设置保持原值 |
+| 检测间隔 | Windows v1.5.2 可配置 3–3600 秒，默认 10 秒。macOS v1.5.0 支持 5–3600 秒 |
 | 网络变化检测 | 本机 IPv4 地址集合变化时触发静默状态检查，未选方案时不请求认证服务器 |
 | 托盘守护 | 悬浮显示本机 IP 与在线时长，菜单支持暂停和恢复守护 |
-| 关闭到托盘 | 默认开启，可在应用设置中关闭；Windows 使用系统托盘，macOS 使用菜单栏图标 |
+| 关闭到托盘 | 默认开启。Windows v1.5.2 可在「启动与窗口」开启效率模式，关闭到托盘时释放界面内存，网络守护继续运行 |
+| CDUTYB 门户概览 | Windows v1.5.2 已认证时显示门户问候和在线台数，可刷新并在学校认证页查看设备明细 |
 | 方案搜索与选择 | 在“连接方案”搜索学校、方案名称或协议，选择后才启用对应认证流程 |
 | 外部方案 | 在“连接方案”导入 JSON、选择方案或移除外部方案；移除当前外部方案后回退宜宾默认方案 |
 | 导出当前方案 | 每张方案卡片点击“导出 JSON”，保存该方案完整配置；内置方案也可导出为可重新导入的副本 |
@@ -60,7 +61,7 @@ macOS 同时提供相应架构的 ZIP。DMG 打开后将应用拖入“应用程
 
 ### Windows 校园网识别
 
-打开「应用设置 → 网络守护」，接入模式默认「自动识别」，也可选「仅有线」或「仅无线」。网线接通时，应用等待有线地址与认证路由就绪，通过网口查询当前方案。拔下网线后，自动模式和仅无线模式才会识别 Wi-Fi；仅有线模式会等待重新接线。如果 Windows 将认证门户的路由指向 Wi-Fi 或 VPN，应用显示「等待有线认证路由」。仅无线模式在插线时会提示拔线。
+Windows v1.5.2 可在首启选择「自动识别」「仅有线」或「仅无线」，也可先保存偏好再填账号。「应用设置 → 网络守护」可随时修改，默认自动识别。网线接通时，应用等待有线地址与认证路由就绪，通过网口查询当前方案。拔下网线后，自动模式和仅无线模式才会识别 Wi-Fi；仅有线模式会等待重新接线。如果 Windows 将认证门户的路由指向 Wi-Fi 或 VPN，应用显示「等待有线认证路由」。仅无线模式在插线时会提示拔线。
 
 新有线网络就绪后会按当前方案做一次只读状态查询，可随时手动检测或连接。无线继续使用现有的只读识别流程。手动连接成功或手动检测确认已认证后，点击「记住此校园网」，才允许在该网络上自动认证。
 
@@ -76,7 +77,7 @@ macOS 同时提供相应架构的 ZIP。DMG 打开后将应用拖入“应用程
 
 在“应用设置 → 软件更新”点击“检查更新”，可查看当前版本、检查结果和检查时间。发现更新时会弹出新版本说明，可以前往 Releases 下载或选择“稍后再说”；同一版本在本次运行中只自动提示一次，仍可从设置页手动检查并查看更新内容。
 
-正式安装版启动时会自动查询 `PowerT-0704/CampusLink` 的最新正式 Release，成功连接校园网后也会重试检查。开发模式不自动联网检查。草稿和预发布版本不会作为更新推送；比较按版本号的数字分段进行。网络不可达、超时或 GitHub 限流会显示检查失败，不会误报已是最新。
+正式安装版查询 GitHub 的全平台 Latest，成功连接校园网后也会重试检查。当前频道仍为 v1.5.0。Windows v1.5.2 可从版本页直接下载。 [Windows v1.5.2 Release](https://github.com/PowerT-0704/CampusLink/releases/tag/v1.5.2)开发模式不自动联网检查。草稿和预发布版本不会作为更新推送；比较按版本号的数字分段进行。网络不可达、超时或 GitHub 限流会显示检查失败，不会误报已是最新。
 
 更新检查不上传校园网账号密码，不自动下载安装或执行远程内容；更新说明按纯文本展示，下载按钮只打开本仓库的 HTTPS Releases 页面。普通网络失败后 5 秒可重试，正常检查至少间隔 60 秒；受到限流时会适当延长等待。
 
@@ -169,13 +170,13 @@ npm test
 npm run dist:win
 ```
 
-v1.5.0 Windows 安装程序输出为 `release/Campus-Link-Glass-Setup-1.5.0.exe`；只构建应用目录时，可运行程序位于 `release/win-unpacked/`。macOS 打包必须在 Mac 上运行，对应的 DMG/ZIP 也输出到 `release/`。所有打包命令明确禁用自动上传。`dist/` 是界面构建产物，不能替代完整桌面程序。
+v1.5.2 Windows 安装程序输出为 `release/Campus-Link-Glass-Setup-1.5.2.exe`；只构建应用目录时，可运行程序位于 `release/win-unpacked/`。macOS 打包必须在 Mac 上运行，对应的 DMG/ZIP 也输出到 `release/`。所有打包命令明确禁用自动上传。`dist/` 是界面构建产物，不能替代完整桌面程序。
 
 自动化测试使用本机模拟服务和模拟凭据，覆盖方案校验、HTTP 编码、JSONP 解析、响应判定、系统加密、旧凭据迁移、读写失败恢复和自动连接约束。`node scripts/smoke-credentials.cjs` 额外验证原生加密跨进程重启、自动连接、断线重连及弹窗键盘操作。运行 `node scripts/build-acceptance.cjs` 可刷新 `dist/` 的界面和 Windows 网络助手，再用 `npx electron .` 打开构建版。构建前请从托盘退出当前开发窗口，释放正在运行的网络助手。测试不会向真实校园网提交认证或注销，也不能替代真实账号的连接验收。独立官网与本版本同步维护，见 `site/`。
 
 ## GitHub Actions 自动发布
 
-推送到 `main` 或提交 PR 会运行 Linux 单元测试、发布流程检查和界面构建。发布版本时，将 `package.json` 与 `package-lock.json` 的版本一起更新并合入 `main`，再推送匹配的标签，例如 `v1.5.0`。工作流确认标签提交属于 `main` 后，分别在 Windows、Intel Mac 和 Apple Silicon Mac runner 构建；全部成功后由独立发布任务统一上传到 GitHub Releases。
+推送到 `main` 或提交 PR 会运行 Linux 单元测试、发布流程检查和界面构建。发布版本时，将 `package.json` 与 `package-lock.json` 的版本一起更新并合入 `main`，再推送匹配的标签。工作流确认标签提交属于 `main` 后，按该版本的配置构建并校验资产。v1.5.2 仅构建 Windows x64，其他新版本默认构建 Windows、Intel Mac 和 Apple Silicon Mac。
 
 普通提交不会创建 Release。也可在 Actions → Desktop CI and Release → Run workflow 中选择 `main`，输入已存在且版本匹配的标签重试。没有 Apple secrets 时仍会生成未签名产物；配置完整证书及公证凭据后才启用对应步骤。完整配置、发布命令和失败恢复见 [发布指南](releases.md)。
 

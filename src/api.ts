@@ -8,7 +8,7 @@ const previewUpstreamProfiles: Profile[] = upstreamProfiles.map(({ id, name, des
   ...(portalDiscovery ? { portalDiscovery } : {}),
 }));
 const preview: Snapshot = {
-  settings: { profileId: 'builtin-cdut-yibin-ruijie', username: '', rememberPassword: false, autoLaunch: false, autoConnect: false, autoReconnect: true, reconnectIntervalSeconds: 10, minimizeToTray: true, appearance: 'classic', accountVisibility: 'masked', parameters: {} },
+  settings: { profileId: 'builtin-cdut-yibin-ruijie', username: '', rememberPassword: false, autoLaunch: false, autoConnect: false, autoReconnect: true, reconnectIntervalSeconds: 10, minimizeToTray: true, efficiencyMode: false, appearance: 'classic', accountVisibility: 'masked', parameters: {} },
   hasPassword: false,
   credentialStatus: { storage: 'none', available: false, needsRetry: false, message: '' },
   profiles: [
@@ -26,6 +26,7 @@ export const api: CampusAPI = window.campus ?? {
   copyText: text => navigator.clipboard.writeText(text),
   getSnapshot: async () => structuredClone(preview),
   saveSettings: desktopOnly,
+  getPortalOverview: async () => null,
   setAppearance: async value => { preview.settings.appearance = value; return structuredClone(preview); },
   setAccountVisibility: async value => { preview.settings.accountVisibility = value; return structuredClone(preview); },
   saveCredentials: desktopOnly,
@@ -50,5 +51,6 @@ export const api: CampusAPI = window.campus ?? {
   openUrl: async url => { window.open(url, '_blank', 'noopener'); },
   clearCredentials: desktopOnly,
   windowAction: async () => {},
+  setWindowReleaseBlocked: () => {},
   onSnapshot: () => () => {},
 };

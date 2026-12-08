@@ -16,6 +16,17 @@ function assertVersions(packageJson, lock, version) {
   }
 }
 
+function releaseTargets(version) {
+  if (!STABLE_VERSION.test(version)) throw new Error('Unsupported release version.');
+  const windows = { runner: 'windows-latest', platform: 'win', arch: 'x64' };
+  if (version === '1.5.2') return [windows];
+  return [
+    windows,
+    { runner: 'macos-15-intel', platform: 'mac', arch: 'x64' },
+    { runner: 'macos-15', platform: 'mac', arch: 'arm64' },
+  ];
+}
+
 function artifactNames(version, platform, arch) {
   if (!STABLE_VERSION.test(version)) throw new Error('Unsupported release version.');
   if (platform === 'win' && arch === 'x64') return [`Campus-Link-Glass-Setup-${version}.exe`];
@@ -33,4 +44,4 @@ function macSigning(env) {
   return { signing: certificate ? 'developer-id' : 'unsigned', notarized: certificate && apple.every(Boolean) };
 }
 
-module.exports = { STABLE_VERSION, versionFromTag, assertVersions, artifactNames, macSigning };
+module.exports = { STABLE_VERSION, versionFromTag, assertVersions, releaseTargets, artifactNames, macSigning };

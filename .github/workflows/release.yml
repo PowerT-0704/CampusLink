@@ -30,6 +30,7 @@ jobs:
       tag: ${{ steps.ref.outputs.tag }}
       sha: ${{ steps.ref.outputs.sha }}
       version: ${{ steps.ref.outputs.version }}
+      matrix: ${{ steps.ref.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -60,17 +61,7 @@ jobs:
     if: needs.validate.outputs.release == 'true'
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - runner: windows-latest
-            platform: win
-            arch: x64
-          - runner: macos-15-intel
-            platform: mac
-            arch: x64
-          - runner: macos-15
-            platform: mac
-            arch: arm64
+      matrix: ${{ fromJSON(needs.validate.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -115,7 +106,7 @@ jobs:
           retention-days: 14
 
   publish:
-    name: Publish all platform assets together
+    name: Publish verified release assets
     needs: [validate, build]
     if: needs.validate.outputs.release == 'true'
     runs-on: ubuntu-latest

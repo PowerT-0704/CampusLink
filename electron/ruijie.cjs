@@ -232,6 +232,29 @@ function createPortalSession(profile, requester, onSecret) {
   return { discover, api, remember };
 }
 
+async function readRuijieOverview(profile, requester) {
+  const origin = new URL(profile.homepage).origin;
+  const request = (url, options, timeout) => {
+    if (new URL(url).origin !== origin) throw new CampusError('门户信息来源无效。', 'PORTAL_REDIRECT');
+    return requester(url, { ...options, captureDiagnostics: false }, timeout);
+  };
+  const portal = createPortalSession({ ...profile, discoveredEntry: profile.homepage }, request, () => {});
+  const session = await portal.discover();
+  if (!session.online || !session.userIndex) return { status: 'unavailable' };
+  const response = await portal.api('getOnlineUserInfo', { userIndex: session.userIndex });
+  if (response.result.toLowerCase() !== 'success') return { status: 'unavailable' };
+  const name = typeof response.userName === 'string' ? response.userName.trim() : '';
+  const displayName = name && name.length <= 80 && !/[<>\p{C}]/u.test(name) ? name : null;
+  let cards = response.ballInfo;
+  if (typeof cards === 'string' && cards.length <= 65536) {
+    try { cards = JSON.parse(cards); } catch { cards = null; }
+  }
+  const deviceCards = Array.isArray(cards) ? cards.filter(card => card?.displayName === '在线设备') : [];
+  const value = deviceCards.length === 1 ? String(deviceCards[0].value ?? '').trim() : '';
+  const count = /^\d{1,5}$/.test(value) ? Number(value) : null;
+  return displayName || count !== null ? { status: 'ready', name: displayName, deviceCount: count } : { status: 'unavailable' };
+}
+
 // 服务器拒绝文案 → 可操作提示（含成都理工大学宜宾校区实测样本与常见锐捷文案）。
 const REJECTION_HINTS = [
   [/用户名或密码错误|用户名或者密码错误|账号或密码错误|密码错误/, '账号或密码未被服务器接受：请确认使用完整账号（例如学号加运营商后缀，如 @ct），并可在学校自助服务平台核对或找回密码后重试。'],
@@ -298,4 +321,4 @@ async function ruijieOperation(profile, operation, context, requester, onSecret 
   return { online: verified.online, message: operation === 'login' ? '锐捷校园网认证成功。' : '已退出锐捷校园网认证。' };
 }
 
-module.exports = { ruijieOperation, encryptPassword, rsaEncrypt, allowedUrl, queryContext, htmlTarget };
+module.exports = { readRuijieOverview, ruijieOperation, encryptPassword, rsaEncrypt, allowedUrl, queryContext, htmlTarget };

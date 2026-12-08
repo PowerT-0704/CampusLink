@@ -16,6 +16,15 @@ export const projectIntro = '岚连 Campus Link 是面向 Windows / macOS 的校
 
 export const journalEntries: JournalEntry[] = [
   {
+    version: '1.5.2', scope: 'derived', date: '2026-12-08', title: '前台流畅度与校园网概览',
+    items: [
+      '减少液态玻璃滚动和切页时的重绘，保留侧栏及顶栏实时折射',
+      '检测间隔可设为 3–3600 秒，Windows 首次使用可选择有线、无线或自动识别',
+      'CDUTYB 连接概览可查看门户问候和在线设备台数',
+      '关闭到托盘时可按需释放界面内存，网络守护继续运行',
+    ],
+  },
+  {
     version: '1.5.0', scope: 'derived', date: '2026-11-26', title: '校园网认证、断线守护与界面优化',
     items: [
       '扩展认证支持，覆盖 Dr.COM ePortal 与自动识别、深澜 Srun、深信服 Portal 和更多锐捷 ePortal 部署。',

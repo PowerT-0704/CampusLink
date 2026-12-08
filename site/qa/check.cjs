@@ -88,7 +88,11 @@ async function auditContrast(page) {
         };
       });
       assert.equal(await page.locator('.feature-card').count(), 6);
-      assert.equal(await page.locator('.download-grid a').count(), 3);
+      assert.deepEqual(await page.locator('.download-grid a').evaluateAll(links => links.map(link => link.href)), [
+        'https://github.com/PowerT-0704/CampusLink/releases/download/v1.5.2/Campus-Link-Glass-Setup-1.5.2.exe',
+        'https://github.com/PowerT-0704/CampusLink/releases/download/v1.5.0/Campus-Link-1.5.0-mac-arm64.dmg',
+        'https://github.com/PowerT-0704/CampusLink/releases/download/v1.5.0/Campus-Link-1.5.0-mac-x64.dmg',
+      ]);
       for (const id of ['hero', 'quickstart', 'features', 'appearance', 'download']) {
         await page.locator(`#${id}`).scrollIntoViewIfNeeded();
         await page.waitForTimeout(1000);

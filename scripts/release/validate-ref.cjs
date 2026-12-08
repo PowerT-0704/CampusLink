@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
-const { versionFromTag, assertVersions } = require('./config.cjs');
+const { versionFromTag, assertVersions, releaseTargets } = require('./config.cjs');
 
 function validateRef({ cwd = process.cwd(), event = process.env.GITHUB_EVENT_NAME, ref = process.env.GITHUB_REF, inputTag = process.env.RELEASE_TAG_INPUT || '' } = {}) {
   const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -20,7 +20,7 @@ function validateRef({ cwd = process.cwd(), event = process.env.GITHUB_EVENT_NAM
   const manifest = JSON.parse(git('show', `${sha}:package.json`));
   const lock = JSON.parse(git('show', `${sha}:package-lock.json`));
   assertVersions(manifest, lock, release ? versionFromTag(tag) : manifest.version);
-  return { release: String(release), tag, sha, version: manifest.version };
+  return { release: String(release), tag, sha, version: manifest.version, matrix: JSON.stringify({ include: releaseTargets(manifest.version) }) };
 }
 
 if (require.main === module) {

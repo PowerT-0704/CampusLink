@@ -13,16 +13,21 @@ export const tabs: { id: Tab; label: string; icon: LucideIcon }[] = [
   { id: 'journal', label: '开发日志', icon: FileText },
 ];
 
-const SIDEBAR_OPTICS: Partial<GlassOptics> = { strength: 0.18, depth: 0.7, curvature: 0.2, dispersion: 0.1, bend: 0.5, bendWidth: 0.16, sheen: 0.55, sheenAngle: 160, frost: 10 };
+const SIDEBAR_OPTICS: Partial<GlassOptics> = { strength: 0.18, depth: 0.7, curvature: 0.2, dispersion: 0, bend: 0.5, bendWidth: 0.16, sheen: 0.55, sheenAngle: 160, frost: 10 };
 // 顶栏的折射位移按镜片尺寸放大，低强度可避免下方内容被拉进玻璃。
 const TOPBAR_OPTICS: Partial<GlassOptics> = { strength: 0.005, depth: 0.6, curvature: 0.15, dispersion: 0, bend: 0.5, bendWidth: 0.16, sheen: 0.55, sheenAngle: 160, frost: 10, specular: 0 };
 
-const SidebarGlass = memo(function SidebarGlass() {
-  return <Glass className="lg-panel" optics={SIDEBAR_OPTICS} aria-hidden="true"><span /></Glass>;
+// Windows Acrylic already blurs the backdrop. Keep the live displacement and
+// draw the rim in CSS so the large chrome layers don't blur or composite a second sheen.
+const ACRYLIC_SIDEBAR_OPTICS = { ...SIDEBAR_OPTICS, frost: 0, specular: 0 };
+const ACRYLIC_TOPBAR_OPTICS = { ...TOPBAR_OPTICS, frost: 0 };
+
+const SidebarGlass = memo(function SidebarGlass({ acrylic }: { acrylic: boolean }) {
+  return <Glass className="lg-panel" optics={acrylic ? ACRYLIC_SIDEBAR_OPTICS : SIDEBAR_OPTICS} aria-hidden="true"><span /></Glass>;
 });
 
-export const GlassTopbar = memo(function GlassTopbar() {
-  return <Glass className="lg-topbar" optics={TOPBAR_OPTICS} aria-hidden="true"><span /></Glass>;
+export const GlassTopbar = memo(function GlassTopbar({ acrylic }: { acrylic: boolean }) {
+  return <Glass className="lg-topbar" optics={acrylic ? ACRYLIC_TOPBAR_OPTICS : TOPBAR_OPTICS} aria-hidden="true"><span /></Glass>;
 });
 
 interface NavBounds { top: number; height: number }
@@ -39,13 +44,14 @@ function moveGlider(glider: HTMLElement, bounds: NavBounds, animate: boolean) {
 interface SidebarProps {
   tab: Tab;
   liquid: boolean;
+  acrylic: boolean;
   profileCount: number;
   version: string;
   onSelect: (tab: Tab) => void;
   onHelp: () => void;
 }
 
-export const Sidebar = memo(function Sidebar({ tab, liquid, profileCount, version, onSelect, onHelp }: SidebarProps) {
+export const Sidebar = memo(function Sidebar({ tab, liquid, acrylic, profileCount, version, onSelect, onHelp }: SidebarProps) {
   const navRef = useRef<HTMLElement>(null);
   const gliderRef = useRef<HTMLSpanElement>(null);
   const active = useRef(tab);
@@ -99,12 +105,12 @@ export const Sidebar = memo(function Sidebar({ tab, liquid, profileCount, versio
       </button>)}
     </nav>
     <div className="sidebar-bottom">
-      <div className="sidebar-note"><span className="tiny-orbit"><Sparkles size={18} /></span><strong>连接，从简单开始</strong><p>少一点等待<br />多一点校园的精彩。</p><span className="note-line" /></div>
+      <div className="sidebar-note"><span className="tiny-orbit"><Sparkles size={18} /></span><strong>连接，从简单开始</strong><p>少一点等待<br />多一点校园的精彩</p><span className="note-line" /></div>
       <button type="button" className="help-link" onClick={onHelp}><CircleHelp size={17} />使用帮助<ExternalLink size={13} /></button>
       <div className="sidebar-version"><span className="version-dot" />Campus Link <span>v{version}</span></div>
     </div>
   </>;
   return <aside className="sidebar">
-    {liquid ? <><SidebarGlass /><div className="lg-panel-inner">{content}</div></> : content}
+    {liquid ? <><SidebarGlass acrylic={acrylic} /><div className="lg-panel-inner">{content}</div></> : content}
   </aside>;
 });

@@ -30,10 +30,19 @@ async function run() {
   let reads = 0;
   let lastReadAt = 0;
   let actions = 0;
+  let online = true;
+  let loginAt = 0;
+  let allowLogin = false;
   const server = http.createServer((request, response) => {
     if (request.socket.remoteAddress !== address) { request.socket.destroy(); return; }
-    if (request.url === '/api/status') { reads++; lastReadAt = performance.now(); response.end(JSON.stringify({ online: true })); return; }
+    if (request.url === '/api/status') { reads++; lastReadAt = performance.now(); response.end(JSON.stringify({ online })); return; }
     actions++;
+    if (request.url === '/api/login' && request.method === 'POST' && allowLogin) {
+      online = true;
+      loginAt = performance.now();
+      response.end(JSON.stringify({ success: true }));
+      return;
+    }
     response.writeHead(405).end();
   });
   await new Promise(resolve => server.listen(0, address, resolve));
@@ -47,7 +56,7 @@ async function run() {
   fs.writeFileSync(path.join(directory, 'settings.json'), JSON.stringify({
     version: 1,
     settings: { ...defaults(), profileId: profile.id, parameters: { operator: 'campus' } },
-    profiles: [profile], credential: null, onboardingComplete: true,
+    profiles: [profile], credential: null, onboardingComplete: false,
   }));
   const env = { ...process.env, CAMPUS_LINK_DATA_DIR: directory };
   delete env.CAMPUS_LINK_TEST_LEGACY_NETWORK;
@@ -55,15 +64,39 @@ async function run() {
   delete env.VITE_DEV_SERVER_URL;
   delete env.ELECTRON_RUN_AS_NODE;
   let app;
-  const open = async () => {
+  const open = async (firstRun = false) => {
     app = await electron.launch({ args: [root], cwd: root, env });
     const page = await app.firstWindow();
+    if (firstRun) {
+      const welcome = page.getByRole('dialog', { name: '欢迎使用 · 岚连' });
+      const picker = welcome.getByRole('radiogroup', { name: '校园网接入模式' });
+      const automatic = picker.getByRole('radio', { name: '自动识别', exact: true });
+      await expect(automatic).toBeChecked();
+      await automatic.focus();
+      await automatic.press('ArrowRight');
+      await expect(picker.getByRole('radio', { name: '仅有线', exact: true })).toBeChecked();
+      await automatic.check();
+      await welcome.getByLabel('断连检测间隔（秒）').fill('3');
+      await welcome.getByRole('button', { name: '稍后填写账号', exact: true }).click();
+      await expect(welcome).not.toBeVisible();
+    }
     await page.getByRole('button', { name: '应用设置', exact: true }).click();
     return page;
   };
+  const windowState = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(window => ({
+    id: window.id, visible: window.isVisible(), minimized: window.isMinimized(),
+  })));
+  const reopen = async () => {
+    // Exercise the same handler used by the tray and repeated launches.
+    await app.evaluate(({ app }) => { app.emit('second-instance'); app.emit('activate'); });
+    await expect.poll(async () => (await windowState()).filter(window => window.visible && !window.minimized).length).toBe(1);
+    assert.equal((await windowState()).length, 1);
+    return app.firstWindow();
+  };
   try {
-    let page = await open();
-    await expect(page.getByLabel('校园网接入模式')).toHaveValue('auto');
+    let page = await open(true);
+    await expect(page.getByLabel('检测间隔（秒）', { exact: true })).toHaveValue('3');
+    await expect(page.getByRole('radio', { name: '自动识别', exact: true })).toBeChecked();
     await expect(page.getByText(/当前使用有线网络/).first()).toBeVisible();
     assert.equal(reads, 1);
     await expect(page.getByRole('button', { name: '记住此校园网' })).toHaveCount(0);
@@ -72,7 +105,7 @@ async function run() {
     await page.getByRole('button', { name: '检测网络', exact: true }).click();
     await expect(page.getByRole('button', { name: '记住此校园网' })).toBeVisible();
     await page.getByRole('button', { name: '记住此校园网' }).click();
-    await expect(page.getByText('已记住此校园网。')).toBeVisible();
+    await expect(page.getByText('已记住此校园网', { exact: true })).toBeVisible();
     await app.close();
     app = null;
 
@@ -80,9 +113,10 @@ async function run() {
     page = await open();
     await expect.poll(() => reads).toBeGreaterThan(beforeRestart);
     await expect(page.getByText(/已记住校园网/).first()).toBeVisible();
-    const mode = page.getByLabel('校园网接入模式');
+    const mode = page.getByRole('radiogroup', { name: '校园网接入模式' });
     const beforeWireless = reads;
-    await mode.selectOption('wireless');
+    await mode.getByRole('radio', { name: '仅无线', exact: true }).click();
+    await expect(mode.getByRole('radio', { name: '仅无线', exact: true })).toBeChecked();
     await expect(page.getByText(/请拔下网线后使用仅无线模式/).first()).toBeVisible();
     assert.equal(reads, beforeWireless);
     const profileWhileWaiting = await page.evaluate(async ({ builtin, mock }) => {
@@ -93,14 +127,90 @@ async function run() {
     assert.equal(profileWhileWaiting, defaults().profileId);
     assert.equal(reads, beforeWireless);
     const readyForAuto = performance.now();
-    await mode.selectOption('auto');
+    await mode.getByRole('radio', { name: '自动识别', exact: true }).click();
+    await expect(mode.getByRole('radio', { name: '自动识别', exact: true })).toBeChecked();
     await expect.poll(() => reads).toBeGreaterThan(beforeWireless);
     const firstReadDelay = Math.round(lastReadAt - readyForAuto);
     await expect(page.getByText(/已记住校园网/).first()).toBeVisible();
+    assert.equal(actions, 0, 'Remembering networks and inspecting the route never posts credentials');
+    const efficiency = () => page.getByRole('switch', { name: '效率模式', exact: true });
+    const close = () => page.evaluate(() => {
+      // A released renderer cannot acknowledge a Playwright mouse action.
+      const button = document.querySelector('.window-close');
+      setTimeout(() => button.click(), 25);
+    });
+    const initial = (await windowState())[0].id;
+    await expect(efficiency()).toHaveAttribute('aria-checked', 'false');
+    await close();
+    await expect.poll(windowState).toEqual([{ id: initial, visible: false, minimized: false }]);
+    page = await reopen();
+    await efficiency().click();
+    await expect(efficiency()).toHaveAttribute('aria-checked', 'true');
+    await page.getByRole('button', { name: '最小化', exact: true }).click();
+    await expect.poll(async () => (await windowState())[0]?.minimized).toBe(true);
+    page = await reopen();
+    assert.equal((await windowState())[0].id, initial);
+
+    const interval = page.getByLabel('检测间隔（秒）', { exact: true });
+    await interval.fill('11');
+    await close();
+    await expect.poll(windowState).toEqual([{ id: initial, visible: false, minimized: false }]);
+    page = await reopen();
+    await expect(interval).toHaveValue('11');
+    await interval.fill('5');
+    await page.getByRole('button', { name: '保存间隔', exact: true }).click();
+    await expect(page.getByRole('button', { name: '保存间隔', exact: true })).toBeDisabled();
+
+    await page.getByRole('button', { name: '管理账号密码', exact: true }).click();
+    const manager = page.getByRole('dialog', { name: '管理账号与密码' });
+    await manager.getByLabel('登录密码', { exact: true }).fill('isolated-draft');
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+    await expect.poll(windowState).toEqual([{ id: initial, visible: false, minimized: false }]);
+    page = await reopen();
+    await expect(manager.getByLabel('登录密码', { exact: true })).toHaveValue('isolated-draft');
+    await manager.getByRole('button', { name: '取消', exact: true }).click();
+
+    assert.equal((await page.evaluate(() => window.campus.getSnapshot())).settings.appearance, 'liquid');
+    await page.evaluate(() => window.campus.setAppearance('classic'));
+    await page.getByRole('button', { name: '管理账号密码', exact: true }).click();
+    await manager.getByLabel('校园网账号', { exact: true }).fill('isolated-memory-test');
+    await manager.getByLabel('登录密码', { exact: true }).fill('synthetic-local-password');
+    await manager.getByRole('checkbox', { name: /记住密码/ }).check();
+    await manager.getByRole('button', { name: '保存账号密码', exact: true }).click();
+    await expect(manager).not.toBeVisible();
+    await close();
+    await expect.poll(windowState).toEqual([]);
+    assert.equal(page.isClosed(), true);
+    const firstBackgroundRead = reads;
+    const offlineAt = performance.now();
+    allowLogin = true;
+    online = false;
+    await expect.poll(() => actions, { timeout: 12000 }).toBe(1);
+    await expect.poll(() => reads, { timeout: 12000 }).toBeGreaterThan(firstBackgroundRead + 1);
+    assert.equal(online, true);
+    assert.equal(actions, 1);
+    assert.equal((await windowState()).length, 0);
+
+    page = await reopen();
+    assert.notEqual((await windowState())[0].id, initial);
+    await expect(page.locator('html')).toHaveAttribute('data-appearance', 'classic');
+    await expect(page.getByText('已登录校园网', { exact: true }).first()).toBeVisible();
+    await page.evaluate(() => window.campus.setAppearance('liquid'));
+    await expect(page.locator('html')).toHaveAttribute('data-appearance', 'liquid');
+    await close();
+    await expect.poll(windowState).toEqual([]);
+    page = await reopen();
+    await expect(page.locator('html')).toHaveAttribute('data-appearance', 'liquid');
+    await app.close();
+    app = null;
+
+    page = await open();
+    await expect(efficiency()).toHaveAttribute('aria-checked', 'true');
     await page.getByRole('button', { name: /移除校园网记录/ }).click();
     await expect(page.getByRole('button', { name: /移除校园网记录/ })).toHaveCount(0);
-    assert.equal(actions, 0, 'Remembering networks and inspecting the route never posts credentials');
-    console.log('Windows network smoke passed: reported cable, physical route, single wired status read, explicit remembrance, restart, access mode, and removal. Ready mock route to first read: ' + firstReadDelay + ' ms.');
+    assert.equal(actions, 1);
+    console.log('Windows network and efficiency smoke passed. Ready mock route to first read: ' + firstReadDelay +
+      ' ms. Guard authenticated without a window after ' + Math.round(loginAt - offlineAt) + ' ms (5 s interval).');
   } finally {
     await app?.close().catch(() => {});
     await new Promise(resolve => { server.closeAllConnections(); server.close(resolve); });

@@ -289,7 +289,7 @@ test('onboarding save is atomic, session-only is explicit, and skip survives res
   const f = fixture(t);
   const first = f.create();
   assert.equal(first.snapshot().app.firstRun, true);
-  assert.throws(() => first.completeOnboarding({ username: 'fixture-account', password: 'fixture-secret', rememberPassword: true, reconnectIntervalSeconds: 4 }), /检测间隔/);
+  assert.throws(() => first.completeOnboarding({ username: 'fixture-account', password: 'fixture-secret', rememberPassword: true, reconnectIntervalSeconds: 2 }), /检测间隔/);
   assert.equal(fs.existsSync(f.file), false);
   first.completeOnboarding({ username: 'fixture-account', password: 'fixture-secret', rememberPassword: false, reconnectIntervalSeconds: 15 });
   assert.equal(first.snapshot().credentialStatus.storage, 'session');

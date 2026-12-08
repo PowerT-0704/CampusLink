@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 const invoke = method => (...args) => ipcRenderer.invoke(`campus:${method}`, ...args);
 contextBridge.exposeInMainWorld('campus', Object.freeze({
   getSnapshot: invoke('getSnapshot'),
+  getPortalOverview: invoke('getPortalOverview'),
   getUpdateState: invoke('getUpdateState'),
   checkForUpdates: invoke('checkForUpdates'),
   openRelease: invoke('openRelease'),
@@ -29,6 +30,7 @@ contextBridge.exposeInMainWorld('campus', Object.freeze({
   openUrl: invoke('openUrl'),
   clearCredentials: invoke('clearCredentials'),
   windowAction: invoke('windowAction'),
+  setWindowReleaseBlocked: blocked => ipcRenderer.send('campus:setWindowReleaseBlocked', blocked),
   onSnapshot(callback) {
     if (typeof callback !== 'function') throw new TypeError('callback 必须为函数');
     const listener = (_event, snapshot) => callback(snapshot);

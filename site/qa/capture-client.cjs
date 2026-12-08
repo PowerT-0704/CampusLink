@@ -21,7 +21,7 @@ const root = path.resolve(__dirname, '../..');
   fs.cpSync(path.join(root, 'src'), path.join(stage, 'src'), { recursive: true });
   fs.copyFileSync(path.join(root, 'package.json'), path.join(stage, 'package.json'));
   fs.mkdirSync(path.join(stage, 'electron'));
-  fs.copyFileSync(path.join(root, 'electron/upstream-profiles.json'), path.join(stage, 'electron/upstream-profiles.json'));
+  for (const file of ['upstream-profiles.json', 'guard-interval.json']) fs.copyFileSync(path.join(root, 'electron', file), path.join(stage, 'electron', file));
   fs.mkdirSync(path.join(stage, 'assets'));
   fs.copyFileSync(path.join(root, 'assets/icon.svg'), path.join(stage, 'assets/icon.svg'));
   const modulesLink = path.join(stage, 'node_modules');

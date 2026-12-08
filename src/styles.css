@@ -144,6 +144,17 @@ nav{position:relative}
 @media (prefers-reduced-motion: reduce){.nav-glider{transition:none}}
 .profile-setup-notice{display:flex;align-items:center;gap:16px;padding:20px;margin-bottom:22px;background:#edf7f0;border:1px solid #d7eadd;border-radius:10px}
 .profile-setup-notice>div{min-width:0;flex:1}.profile-setup-notice h2{font-size:15px;color:#3d7052}.profile-setup-notice p{margin-top:6px;font-size:11px;line-height:1.8;color:#66806e}.profile-setup-notice>.button{flex-shrink:0}
+.network-mode-picker{display:inline-flex;flex-wrap:wrap;gap:4px;flex-shrink:0}
+.network-mode-picker label{position:relative;cursor:pointer}
+.network-mode-picker input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:inherit}
+.network-mode-picker label span{display:block;padding:8px 10px;border-radius:7px;border:1px solid transparent;color:#516d60;font-size:11px;white-space:nowrap}
+.network-mode-picker input:hover:not(:disabled)+span{background:#edf4ef}
+.network-mode-picker input:checked+span{background:#e3f1e8;border-color:#c7dfd0;color:#255e47;font-weight:600}
+.network-mode-picker input:focus-visible+span{outline:2px solid var(--green);outline-offset:1px}
+.network-mode-picker input:disabled+span{opacity:.55;cursor:default}
+.portal-device-status{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:7px 12px}
+.portal-device-status>span{color:#356c56;font-weight:600}
+@media(max-width:650px){.settings-row:has(.network-mode-picker){flex-wrap:wrap}}
 .modal{position:fixed;inset:0;margin:auto;color:#42634f}.modal:not([open]){display:none}.modal::backdrop{background:#233e325c;backdrop-filter:blur(5px)}.modal .modal-feedback{font-size:12px;color:#a54e3c;line-height:1.8;margin-top:16px}.credential-choice{font-size:12px;line-height:1.8;color:#536e5d}.credential-note{font-size:11px;line-height:1.8;color:#7e6a38}.form-footnote{line-height:1.8;text-align:center}.credential-retry{margin:10px auto 0}.settings-row:has(.credential-choice){flex-wrap:wrap}
 .profile-unselected,.profile-search-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;min-height:270px;text-align:center;padding:30px 20px;color:#6e977f}.profile-unselected h2,.profile-search-empty h2{font-size:17px;color:#42674f}.profile-unselected p,.profile-search-empty p{font-size:12px;line-height:1.8;color:#74897c}
 .profile-search{margin:0 0 22px}.profile-search .field-label{margin-bottom:9px}.profile-search-input{position:relative;display:flex;align-items:center}.profile-search-input>svg{position:absolute;left:14px;color:#8ba396;pointer-events:none}.profile-search-input>input{padding-left:42px;padding-right:44px}.profile-search-input>input::-webkit-search-cancel-button{display:none}.profile-search-input>.icon-button{position:absolute;right:6px}.profile-search>p{margin-top:8px;font-size:11px;line-height:1.7;color:#74897c}.profile-search-empty{min-height:210px;margin-bottom:22px}

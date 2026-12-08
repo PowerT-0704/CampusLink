@@ -44,7 +44,7 @@ function portalRequest(url, options = {}, timeoutMs = 10000) {
       finished = true;
       clearTimeout(timer);
       options.signal?.removeEventListener('abort', abort);
-      const details = [capture()];
+      const details = options.captureDiagnostics === false ? [] : [capture()];
       if (error) {
         response?.destroy();
         request?.destroy();
