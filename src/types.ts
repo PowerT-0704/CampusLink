@@ -5,8 +5,8 @@ export type AccountVisibility = 'masked' | 'full';
 export interface Settings { profileId: string; username: string; rememberPassword: boolean; autoLaunch: boolean; autoConnect: boolean; autoReconnect: boolean; reconnectIntervalSeconds: number; minimizeToTray: boolean; efficiencyMode: boolean; appearance: 'classic' | 'liquid'; accountVisibility: AccountVisibility; parameters: Record<string, string> }
 export interface CredentialStatus { storage: 'encrypted' | 'session' | 'none'; available: boolean; needsRetry: boolean; message: string }
 export interface CredentialInput { username: string; password: string; rememberPassword?: boolean }
-export type OnboardingInput = ({ skip: true } | CredentialInput) & { reconnectIntervalSeconds?: number; networkMode?: NetworkMode };
-export type PortalOverview = { status: 'ready'; name: string | null; deviceCount: number | null } | { status: 'unavailable' };
+export type OnboardingInput = ({ skip: true } | CredentialInput) & { reconnectIntervalSeconds?: number; networkMode?: NetworkMode; appearance?: Settings['appearance'] };
+export type PortalOverview = ({ status: 'ready'; name: string | null; deviceCount: number | null } | { status: 'unavailable' }) & { localAddress?: string };
 export interface RequestDiagnostic { method: string; url: string; status?: number; statusText?: string; contentType?: string; durationMs: number; responseBody: string; truncated: boolean }
 export interface LogEntry { id: string; time: string; level: 'info' | 'success' | 'warning' | 'error'; message: string; details?: { code: string; requests: RequestDiagnostic[] } }
 export type NetworkMode = 'auto' | 'wired' | 'wireless';
@@ -18,13 +18,16 @@ export interface CampusNetworkView {
   canRemember: boolean;
   records: { id: string; label: string; type: 'wired' | 'wireless'; profileId: string }[];
 }
-export interface Snapshot { portalSessionId?: number; network?: CampusNetworkView; settings: Settings; hasPassword: boolean; credentialStatus: CredentialStatus; profiles: Profile[]; connection: { status: ConnectionState; message: string; monitoring: boolean; reconnectPaused?: boolean; portalUrl?: string; ip?: string; since?: string; checkedAt?: string; refreshing?: boolean; canDisconnect?: boolean }; logs: LogEntry[]; app: { version: string; platform: string; packaged: boolean; windowGlass: boolean; firstRun: boolean; secureStorage: boolean } }
+export interface SavedCampusAccount { username: string; startup: boolean; encrypted: boolean }
+export interface Snapshot { savedAccounts?: SavedCampusAccount[]; selectedAccount?: { username: string; credentialStatus: CredentialStatus } | null; sessionUsername?: string; portalSessionId?: number; network?: CampusNetworkView; settings: Settings; hasPassword: boolean; credentialStatus: CredentialStatus; profiles: Profile[]; connection: { status: ConnectionState; message: string; monitoring: boolean; recoveryPhase?: 'checking' | 'reconnecting'; awaitingConfirmation?: boolean; reconnectPaused?: boolean; portalUrl?: string; ip?: string; since?: string; checkedAt?: string; refreshing?: boolean; canDisconnect?: boolean }; logs: LogEntry[]; app: { version: string; platform: string; packaged: boolean; windowGlass: boolean; firstRun: boolean; secureStorage: boolean } }
 export interface ConnectInput { profileId: string; username: string; password: string; rememberPassword: boolean; parameters: Record<string, string> }
+export type AccountConnectInput = Pick<ConnectInput, 'profileId' | 'username'> & Partial<Omit<ConnectInput, 'profileId' | 'username'>> & { replace?: boolean; acceptExisting?: boolean };
 export interface UpdateState { status: 'idle' | 'checking' | 'up-to-date' | 'available' | 'error'; currentVersion: string; latestVersion?: string; releaseUrl?: string; notes?: string; publishedAt?: string; checkedAt?: string; message?: string }
 export interface CampusAPI {
   copyText(text: string): Promise<void>;
   getSnapshot(): Promise<Snapshot>;
   getPortalOverview(sessionId: number, refresh: boolean): Promise<PortalOverview | null>;
+  showDeviceManager(sessionId: number, removeOthers: boolean): Promise<{ message?: string; refresh?: boolean }>;
   saveSettings(patch: Partial<Settings>): Promise<Snapshot>;
   setAppearance(value: 'classic' | 'liquid'): Promise<Snapshot>;
   setAccountVisibility(value: AccountVisibility): Promise<Snapshot>;
@@ -32,6 +35,9 @@ export interface CampusAPI {
   completeOnboarding(input: OnboardingInput): Promise<Snapshot>;
   retryCredentials(): Promise<Snapshot>;
   connect(input: ConnectInput): Promise<Snapshot>;
+  connectAccount(input: AccountConnectInput): Promise<Snapshot>;
+  setStartupAccount(username: string): Promise<Snapshot>;
+  retryAccountSave(): Promise<Snapshot>;
   disconnect(): Promise<Snapshot>;
   checkStatus(): Promise<Snapshot>;
   setNetworkMode(mode: NetworkMode): Promise<Snapshot>;
@@ -49,6 +55,7 @@ export interface CampusAPI {
   openPortal(profileId: string): Promise<void>;
   openUrl(url: string): Promise<void>;
   clearCredentials(): Promise<Snapshot>;
+  enterEfficiencyMode(): Promise<Snapshot | null>;
   setWindowReleaseBlocked(blocked: boolean): void;
   windowAction(action: 'minimize' | 'maximize' | 'close'): Promise<void>;
   onSnapshot(callback: (snapshot: Snapshot) => void): () => void;

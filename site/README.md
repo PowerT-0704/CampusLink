@@ -1,10 +1,10 @@
 # 岚连 Campus Link · CDUTYB 专版官网
 
-独立静态官网，内容基准为 **Windows v1.5.2**，macOS 下载入口为 **v1.5.0**。面向成都理工大学宜宾校区，以默认宜宾方案和三步连接为主要路径。无需安装依赖、无需构建桌面客户端，可单独复制此目录用于静态托管。
+独立静态官网，内容基准为 **Windows v1.5.3**，macOS 下载入口为 **v1.5.0**。面向成都理工大学宜宾校区，以默认宜宾方案和三步连接为主要路径。无需安装依赖、无需构建桌面客户端，可单独复制此目录用于静态托管。
 
 ## 线上官网
 
-当前官网为 [岚连 Campus Link · CDUTYB 专版](https://w3f7.cn/campuslink/)，部署在个人站的 IIS 静态目录。此前 v1.5.0 的独立站点通过 Vercel Drop to Deploy 发布。
+当前官网为 [岚连 Campus Link · CDUTYB 专版](https://w3f7.cn/campuslink/)，部署在个人站的 IIS 静态目录。本地更新完成后，将 `campuslink/` 及个人站相关页面按发布包路径覆盖到 IIS 网站根目录。此前 v1.5.0 的独立站点为历史入口。
 
 ## 打开与预览
 
@@ -21,7 +21,7 @@ node site/preview.cjs
 - `index.html`：完整语义化内容、三平台下载及文档链接。正文、图片与下载不依赖 JavaScript。
 - `styles.css`：响应式布局、环境光、定向玻璃材质、焦点样式及减少动态效果规则。
 - `app.js`：滚动联动、按事件更新的动态阴影、卡片高光与双外观展示。
-- `assets/`：现有项目图标与 v1.5.2 当前界面的两张 WebP 离线预览。
+- `assets/`：现有项目图标与 v1.5.3 当前界面的两张 WebP 离线预览。
 - `vendor/`：固定 GSAP **3.15.0** 与 ScrollTrigger **3.15.0**，保留原始头部及许可说明；二者使用 GSAP Standard License，与项目 MIT 许可分别适用。
 - `preview.cjs`：仅使用 Node.js 标准库的本地静态服务器。
 - `qa/`：复现脚本、验证结果和截图证据，静态部署时可省略。
@@ -40,9 +40,9 @@ node site/preview.cjs
 
 ## 内容、图像与维护
 
-产品事实来自根 README、`docs/usage.md`、`docs/releases-v1.5.2.md`、当前 `electron/service.cjs` / `profiles.cjs` / `updates.cjs` 及 [Windows v1.5.2 正式发布](https://github.com/PowerT-0704/CampusLink/releases/tag/v1.5.2)。三个下载链接固定指向各平台对应版本。 [macOS v1.5.0](https://github.com/PowerT-0704/CampusLink/releases/tag/v1.5.0)
+产品事实来自根 README、`docs/usage.md`、`docs/releases-v1.5.3.md`、当前 `electron/service.cjs` / `profiles.cjs` / `updates.cjs` 及 [Windows v1.5.3 正式发布](https://github.com/PowerT-0704/CampusLink/releases/tag/v1.5.3)。三个下载链接固定指向各平台对应版本。 [macOS v1.5.0](https://github.com/PowerT-0704/CampusLink/releases/tag/v1.5.0)
 
-两张产品图使用**当前源代码渲染器**和内存中的离线桥接数据，展示默认选中的宜宾方案与 v1.5.2。它们不是校园网认证成功证明，也不模拟 Windows 系统 Acrylic。玻璃图使用中性背景展示应用内材质，无真实凭据和网络会话。原始图标来自 `assets/icon.svg`。
+两张产品图使用**当前源代码渲染器**和内存中的离线桥接数据，展示默认选中的宜宾方案与 v1.5.3 的模拟在线会话。账号、设备台数和 IPv4 均为测试数据。它们不是校园网认证成功证明，也不模拟 Windows 系统 Acrylic。玻璃图使用中性背景展示应用内材质，无真实凭据和网络会话。原始图标来自 `assets/icon.svg`。
 
 重制图片使用现有项目依赖和本机 Edge：
 

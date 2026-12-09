@@ -7,7 +7,7 @@
 
 .saved-account-card {
   --saved-tilt-limit: 2deg;
-  --saved-highlight: #ffffffb3;
+  --saved-highlight: #ffffffe8;
   position: relative;
   min-width: 0;
   perspective: 640px;
@@ -35,7 +35,7 @@
   border-radius: inherit;
   pointer-events: none;
   opacity: 0;
-  background: radial-gradient(ellipse at var(--saved-light-x, 50%) var(--saved-light-y, 50%), var(--saved-highlight), transparent 62%);
+  background: radial-gradient(ellipse 205px 124px at var(--saved-light-x, 50%) var(--saved-light-y, 50%), var(--saved-highlight), transparent 100%);
 }
 .saved-account-emblem {
   display: grid;
@@ -97,6 +97,33 @@
 .account-manager-edit { justify-self: start; }
 .account-manager .saved-account-card { margin-top: 14px; }
 
+.home-saved-account { margin-top: 16px; }
+.account-session-tools { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 13px; }
+.account-save-error { color: #79551f; font-size: 11px; line-height: 1.55; margin-top: 8px; }
+.account-switch-modal h2 { margin-bottom: 4px; }
+.account-switch-modal > p, .account-switch-content > p { color: #566f62; font-size: 12px; line-height: 1.6; }
+.account-switch-content { margin-top: 17px; }
+.account-switch-form, .account-switch-list { display: grid; gap: 12px; }
+.account-switch-form .modal-actions { margin-top: 7px; }
+.account-switch-list { list-style: none; padding: 0; margin: 0; }
+.account-switch-list li {
+  min-width: 0;
+  padding: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  background: #f5faf7;
+  border: 1px solid #dceae3;
+  border-radius: 10px;
+}
+.account-switch-identity { min-width: 0; }
+.account-switch-identity strong { display: block; font-size: 13px; color: #365648; overflow-wrap: anywhere; }
+.account-switch-identity span { font-size: 10px; color: #527563; }
+.account-switch-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 11px; }
+.account-switch-modal .modal-actions { flex-wrap: wrap; }
+
 :root[data-appearance='liquid'] .saved-account-card { --saved-tilt-limit: 4deg; --saved-highlight: #ffffffeb; }
 :root[data-appearance='liquid'] .saved-account-face {
   border-color: #fcfffd;
@@ -107,7 +134,10 @@
 
 @media (any-hover: hover) and (any-pointer: fine) and (prefers-reduced-motion: no-preference) {
   .saved-account-card, .account-manager[open] { animation: saved-account-enter 200ms cubic-bezier(.2, .7, .3, 1) both; }
-  .account-manager .saved-account-card { animation: none; }
+  .account-manager .saved-account-card, .home-saved-account .saved-account-card { animation: none; }
+  .home-saved-account :is(.saved-account-identity, .saved-account-details) {
+    animation: saved-account-enter 220ms cubic-bezier(.2, .7, .3, 1) both;
+  }
   .saved-account-face {
     transform: rotateX(calc(var(--saved-tilt-x, 0) * var(--saved-tilt-limit))) rotateY(calc(var(--saved-tilt-y, 0) * var(--saved-tilt-limit)));
     transition: transform 190ms cubic-bezier(.2, .7, .3, 1);
@@ -115,8 +145,13 @@
   .saved-account-face::before { transition: opacity 180ms ease-out; }
   .saved-account-card[data-tracking] .saved-account-face { transition-duration: 75ms; }
   .saved-account-card[data-tracking] .saved-account-face::before { opacity: 1; }
+  .home-saved-account .saved-account-emblem { animation: saved-emblem-focus 200ms ease-out both; }
+}
+@keyframes saved-emblem-focus {
+  from { filter: blur(2px); }
+  to { filter: blur(0); }
 }
 @keyframes saved-account-enter {
-  from { opacity: 0; translate: 0 7px; }
+  from { opacity: 0; translate: 0 6px; }
   to { opacity: 1; translate: 0 0; }
 }

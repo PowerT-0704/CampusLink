@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-10-20T12:31:55.023Z",
+  "timestamp": "2026-12-09T14:47:58.714Z",
   "results": [
     "1440x900: layout, images, keyboard focus, appearance switch passed",
     "1280x800: layout, images, keyboard focus, appearance switch passed",
@@ -14,19 +14,19 @@
   "errors": [],
   "runtime": {
     "idle": {
-      "seconds": 3.01,
-      "rendererMainThreadPercent": 2.61,
-      "jsHeapMiB": 2.13
+      "seconds": 3.02,
+      "rendererMainThreadPercent": 11.27,
+      "jsHeapMiB": 1.79
     },
     "scroll": {
-      "seconds": 3.26,
-      "rendererMainThreadPercent": 9.44,
-      "jsHeapMiB": 2.82
+      "seconds": 4.06,
+      "rendererMainThreadPercent": 16.74,
+      "jsHeapMiB": 1.65
     },
     "pointer": {
-      "seconds": 3.28,
-      "rendererMainThreadPercent": 8.35,
-      "jsHeapMiB": 4.34
+      "seconds": 3.29,
+      "rendererMainThreadPercent": 12.36,
+      "jsHeapMiB": 3.56
     }
   },
   "contrast": {
@@ -38,32 +38,32 @@
       {
         "name": "gsap.min.js",
         "version": "3.15.0",
-        "bytes": 72927,
-        "gzipBytes": 28420
+        "bytes": 72938,
+        "gzipBytes": 28431
       },
       {
         "name": "ScrollTrigger.min.js",
         "version": "3.15.0",
-        "bytes": 44575,
-        "gzipBytes": 18003
+        "bytes": 44586,
+        "gzipBytes": 18013
       }
     ],
-    "productionBytes": 265322,
-    "productionGzipBytes": 160807,
-    "directoryBytes": 4423101
+    "productionBytes": 279175,
+    "productionGzipBytes": 175245,
+    "directoryBytes": 4553473
   },
-  "browser": "155.0.4283.62",
+  "browser": "158.0.4370.61",
   "firstLoad": {
-    "htmlBytes": 16567,
-    "resourceBytes": 194838,
-    "transferBytesWithHeaders": 213805,
+    "htmlBytes": 16794,
+    "resourceBytes": 201766,
+    "transferBytesWithHeaders": 220960,
     "resources": [
       "/styles.css",
+      "/app.js",
       "/vendor/gsap.min.js",
       "/vendor/ScrollTrigger.min.js",
       "/assets/campuslink-liquid.webp",
       "/assets/icon.svg",
-      "/app.js",
       "/assets/icon.svg"
     ],
     "externalRequests": 0
@@ -71,33 +71,33 @@
   "network": [
     {
       "name": "/styles.css",
-      "bytes": 21998,
-      "transferBytes": 22298
+      "bytes": 22014,
+      "transferBytes": 22314
+    },
+    {
+      "name": "/app.js",
+      "bytes": 6554,
+      "transferBytes": 6854
     },
     {
       "name": "/vendor/gsap.min.js",
-      "bytes": 72927,
-      "transferBytes": 73227
+      "bytes": 72938,
+      "transferBytes": 73238
     },
     {
       "name": "/vendor/ScrollTrigger.min.js",
-      "bytes": 44575,
-      "transferBytes": 44875
+      "bytes": 44586,
+      "transferBytes": 44886
     },
     {
       "name": "/assets/campuslink-liquid.webp",
-      "bytes": 48128,
-      "transferBytes": 48428
+      "bytes": 54896,
+      "transferBytes": 55196
     },
     {
       "name": "/assets/icon.svg",
       "bytes": 389,
       "transferBytes": 689
-    },
-    {
-      "name": "/app.js",
-      "bytes": 6432,
-      "transferBytes": 6732
     },
     {
       "name": "/assets/icon.svg",
@@ -106,8 +106,8 @@
     },
     {
       "name": "/assets/campuslink-classic.webp",
-      "bytes": 53724,
-      "transferBytes": 54024
+      "bytes": 60410,
+      "transferBytes": 60710
     }
   ]
 }

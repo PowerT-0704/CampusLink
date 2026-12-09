@@ -12,6 +12,7 @@ const { buildDiagnosticsReport } = require('./diagnostics-export.cjs');
 const { createNetworkWatcher } = require('./network-watch.cjs');
 const { WindowsNetworkObserver } = require('./windows-network.cjs');
 const { CampusNetwork } = require('./campus-network.cjs');
+const { CampusDeviceWindow } = require('./device-window.cjs');
 const { migrateLegacyData } = require('./legacy-data.cjs');
 
 app.setName('岚连 · CDUTYB 专版（液态玻璃版）');
@@ -34,6 +35,7 @@ let showOnReady = false;
 let windowReleaseBlocked = true;
 let tray = null;
 let service = null;
+let deviceManager = null;
 let networkWatcher = null;
 let windowsObserver = null;
 let tooltipTimer = null;
@@ -85,6 +87,10 @@ function registerIpc() {
   });
   handle('getSnapshot', () => service.snapshot());
   handle('getPortalOverview', (id, refresh) => win.isVisible() && !win.isMinimized() ? service.getPortalOverview(id, refresh) : null);
+  handle('showDeviceManager', (id, removeOthers) => {
+    if (!win.isVisible() || win.isMinimized() || !deviceManager) throw new Error('请在连接概览打开设备管理。');
+    return deviceManager.show(id, removeOthers);
+  });
   handle('getUpdateState', () => updates.snapshot());
   handle('checkForUpdates', () => updates.check());
   handle('openRelease', () => shell.openExternal(safeReleaseUrl(updates.snapshot().releaseUrl)));
@@ -105,12 +111,21 @@ function registerIpc() {
   });
   handle('setAccountVisibility', value => service.setAccountVisibility(value));
   handle('saveCredentials', input => service.setCredentials(input));
-  handle('completeOnboarding', input => service.completeOnboarding(input));
+  handle('completeOnboarding', input => {
+    const previousAppearance = service.settings.appearance;
+    const snapshot = service.completeOnboarding(input);
+    if (snapshot.settings.appearance === previousAppearance) return snapshot;
+    applyWindowGlass();
+    return service.publish();
+  });
   handle('retryCredentials', async () => {
     const snapshot = service.retryCredentials();
     return service.busy ? snapshot : service.autoConnectIfEnabled();
   });
   handle('connect', input => service.connect(input));
+  handle('connectAccount', input => service.connectAccount(input));
+  handle('setStartupAccount', username => service.setStartupAccount(username));
+  handle('retryAccountSave', () => service.retryAccountSave());
   handle('disconnect', () => service.disconnect());
   handle('checkStatus', () => service.checkStatus());
   handle('setNetworkMode', mode => service.setNetworkMode(mode));
@@ -214,6 +229,24 @@ function registerIpc() {
   ipcMain.on('campus:setWindowReleaseBlocked', (event, blocked) => {
     if (trusted(event) && typeof blocked === 'boolean') windowReleaseBlocked = blocked;
   });
+  handle('enterEfficiencyMode', async () => {
+    const target = win;
+    const trayAvailable = () => tray && !tray.isDestroyed();
+    if (process.platform !== 'win32' || !trayAvailable()) throw new Error('系统托盘暂不可用，请保留前台窗口后重试。');
+    const { response } = await dialog.showMessageBox(target, {
+      type: 'question', title: '开启效率模式', message: '开启效率模式并进入系统托盘？',
+      detail: (service.settings.minimizeToTray ? '' : '将同时开启「关闭时最小化到托盘」。') +
+        '关闭前台界面后，网络守护继续运行。可双击托盘图标重新打开。',
+      buttons: ['取消', '开启并进入托盘'], defaultId: 0, cancelId: 0, noLink: true,
+    });
+    if (response !== 1 || target.isDestroyed()) return null;
+    if (!trayAvailable()) throw new Error('系统托盘暂不可用，效率模式未开启。');
+    const snapshot = service.enableEfficiencyMode();
+    setImmediate(() => {
+      if (!target.isDestroyed() && trayAvailable()) target.close();
+    });
+    return snapshot;
+  });
   handle('windowAction', action => {
     if (action === 'minimize') win.minimize();
     else if (action === 'maximize') win.isMaximized() ? win.unmaximize() : win.maximize();
@@ -311,7 +344,7 @@ function updateTray(snapshot) {
     { type: 'separator' },
     { label: '查询认证状态', enabled: !busy && Boolean(snapshot.settings.profileId), click: () => trayAction(() => service.checkStatus()) },
     { label: snapshot.connection.reconnectPaused ? '恢复守护' : '暂停守护', enabled: snapshot.connection.reconnectPaused || (snapshot.settings.autoReconnect && connected), click: () => trayAction(() => service.setGuardPaused(!service.reconnectPaused)) },
-    { label: '连接校园网', enabled: !busy && Boolean(snapshot.settings.profileId) && !snapshot.connection.canDisconnect && snapshot.credentialStatus.available, click: () => trayAction(() => service.connect({})) },
+    { label: '连接校园网', enabled: !busy && Boolean(snapshot.settings.profileId) && !snapshot.connection.canDisconnect && (snapshot.selectedAccount?.credentialStatus ?? snapshot.credentialStatus).available, click: () => trayAction(() => service.connectCurrent()) },
     { label: '断开认证', enabled: !busy && snapshot.connection.canDisconnect, click: () => trayAction(() => service.disconnect()) },
     { type: 'separator' },
     { label: '退出岚连 · CDUTYB 专版', click: () => { quitting = true; app.quit(); } },
@@ -346,14 +379,17 @@ function createWindow(visibleAtStart) {
     windowReady = true;
     if (showOnReady && !quitting) window.show();
   });
-  window.on('focus', () => { if (service) void service.refreshStatus().catch(() => {}); });
+  window.on('focus', () => {
+    const isForeground = () => win === window && !window.isDestroyed() && window.isVisible() && !window.isMinimized() && window.isFocused();
+    if (service) void service.refreshForegroundStatus(isForeground).catch(() => {});
+  });
   window.on('close', event => {
     if (quitting || !service.settings.minimizeToTray || !tray || tray.isDestroyed()) {
       quitting = true;
       return;
     }
     event.preventDefault();
-    if (process.platform === 'win32' && service.settings.efficiencyMode && windowReady && !windowReleaseBlocked && !service.busy && !service.refreshing) {
+    if (process.platform === 'win32' && service.settings.efficiencyMode && windowReady && !windowReleaseBlocked && !service.busy && !service.refreshing && !service.networkRunning && !deviceManager?.current) {
       window.destroy();
     } else {
       window.hide();
@@ -401,6 +437,7 @@ else {
     if (process.platform === 'darwin') Menu.setApplicationMenu(Menu.buildFromTemplate([
       { role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' },
     ]));
+    if (windowsObserver) deviceManager = new CampusDeviceWindow(service, () => win);
     configureSession(); registerIpc();
     const openedAtLogin = process.argv.includes('--autostart') || (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin);
     const initialWindow = createWindow(!openedAtLogin);
@@ -408,6 +445,7 @@ else {
     tray = new Tray(iconImage().resize({ width: 20, height: 20 }));
     tray.on('double-click', showWindow);
     service.on('snapshot', snapshot => {
+      deviceManager?.closeIfChanged(snapshot.portalSessionId);
       if (win && !win.isDestroyed()) win.webContents.send('campus:snapshot', snapshot);
       updateTray(snapshot);
       // Startup may precede campus authentication. Retry once after connecting;
@@ -417,7 +455,8 @@ else {
       }
       lastConnectionStatus = snapshot.connection.status;
     });
-    updateTray(service.snapshot());
+    const initialSnapshot = service.snapshot();
+    updateTray(initialSnapshot);
     if (windowsObserver) {
       windowsObserver.on('change', () => { void service.onNetworkChanged().catch(() => {}); });
       windowsObserver.on('route', () => { void service.onNetworkChanged({ routeOnly: true }).catch(() => {}); });

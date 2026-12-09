@@ -100,7 +100,7 @@ async function cquOperation(profile, operation, context, gateway, send, remember
       throw new CampusError('请填写校园网账号和密码。', 'INVALID_PARAMETERS');
     }
     initial = await status();
-    if (initial.online) return { ...initial, message: '当前设备已通过校园网认证，无需重复登录。' };
+    if (initial.online) return { ...initial, message: '当前设备已通过校园网认证，无需重复登录。', ...(context.requireNewLogin ? { alreadyOnline: true } : {}) };
     const account = `,0,${context.username}`;
     remember(account);
     url = apiUrl(gateway, '/eportal/portal/login', [
@@ -266,7 +266,7 @@ async function drcomEportalOperation(profile, operation, context = {}, requester
       // markers are an explicit unknown state, even if inputs remain visible.
       if (/<!--\s*Dr\.COMWebLoginID_/i.test(pageHtml(page.body)) || !isLoginPage(page.body)) throw new CampusError('无法识别 Dr.COM 登录页面，未提交账号密码。', 'UNKNOWN_RESPONSE');
     }
-    if (currentStatus?.online) return { ...currentStatus, message: '当前设备已通过校园网认证，无需重复登录。' };
+    if (currentStatus?.online) return { ...currentStatus, message: '当前设备已通过校园网认证，无需重复登录。', ...(context.requireNewLogin ? { alreadyOnline: true } : {}) };
     url = portalV4 ? apiUrl(gateway, '/eportal/portal/login', [
       ['callback', 'dr1003'], ['login_method', '1'],
       ['user_account', account], ['user_password', context.password],

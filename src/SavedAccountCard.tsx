@@ -3,7 +3,7 @@ import type { PointerEvent } from 'react';
 import { Eye, EyeOff, Shield, ShieldCheck, UserRound } from 'lucide-react';
 import type { AccountVisibility, CredentialStatus } from './types';
 
-function maskAccount(username: string) {
+export function maskAccount(username: string) {
   const separator = username.lastIndexOf('@');
   const suffix = separator > 0 ? username.slice(separator) : '';
   const account = Array.from(suffix ? username.slice(0, separator) : username);
@@ -73,7 +73,7 @@ export function SavedAccountCard({ username, profileName, credential, visibility
     });
   }
 
-  return <article className={`saved-account-card${compact ? ' compact' : ''}`} aria-label="校园网账号卡片" ref={card} onPointerMove={move} onPointerLeave={resetMotion} onPointerCancel={resetMotion}>
+  return <article className={`saved-account-card${compact ? ' compact' : ''}`} aria-label="校园网账号卡片" ref={card} onPointerEnter={move} onPointerMove={move} onPointerLeave={resetMotion} onPointerCancel={resetMotion}>
     <div className="saved-account-face">
       <div className="saved-account-emblem" aria-hidden="true"><UserRound size={compact ? 18 : 24} strokeWidth={1.55} /></div>
       <div className="saved-account-identity">

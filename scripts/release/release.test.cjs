@@ -76,16 +76,17 @@ test('publish assembly requires all platforms, records unsigned status and gener
   assert.match(notes, /未签名、未公证/); assert.match(notes, /不代表已完成 macOS 真机/);
 });
 
-test('v1.5.2 publishes only Windows while later versions still build three platforms', t => {
+test('v1.5.2 and v1.5.3 publish only Windows while later versions still build three platforms', t => {
   assert.deepEqual(releaseTargets('1.5.2'), [{ runner: 'windows-latest', platform: 'win', arch: 'x64' }]);
-  assert.deepEqual(releaseTargets('1.5.3').map(({ platform, arch }) => [platform, arch]), [['win', 'x64'], ['mac', 'x64'], ['mac', 'arm64']]);
-  const { directory, version, sha } = assetFixture(t, '1.5.2');
+  assert.equal(releaseTargets('1.5.3').length, 1);
+  assert.deepEqual(releaseTargets('1.5.4').map(({ platform, arch }) => [platform, arch]), [['win', 'x64'], ['mac', 'x64'], ['mac', 'arm64']]);
+  const { directory, version, sha } = assetFixture(t, '1.5.3');
   const { assets, builds } = prepareAssets(directory, version, sha);
-  assert.deepEqual(assets, ['Campus-Link-Glass-Setup-1.5.2.exe', 'build-info.json', 'SHA256SUMS.txt']);
+  assert.deepEqual(assets, ['Campus-Link-Glass-Setup-1.5.3.exe', 'build-info.json', 'SHA256SUMS.txt']);
   assert.equal(builds.length, 1);
   assert.doesNotMatch(releaseNotes(version, builds), /macOS/);
-  const extra = assetFixture(t, '1.5.2');
-  fs.writeFileSync(path.join(extra.directory, 'Campus-Link-1.5.2-mac-x64.dmg'), 'unexpected Mac artifact');
+  const extra = assetFixture(t, '1.5.3');
+  fs.writeFileSync(path.join(extra.directory, 'Campus-Link-1.5.3-mac-x64.dmg'), 'unexpected Mac artifact');
   assert.throws(() => prepareAssets(extra.directory, extra.version, extra.sha), /Unexpected/);
 });
 

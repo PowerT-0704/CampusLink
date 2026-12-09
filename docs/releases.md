@@ -28,7 +28,7 @@ git push origin v1.1.0
 
 ## 构建与发布分工
 
-Linux 校验通过后，按对应版本的目标配置启动构建。v1.5.2 仅启用 Windows x64，GitHub 的全平台 Latest 保留 v1.5.0。其他新版本默认使用下列三个原生 runner。
+Linux 校验通过后，按对应版本的目标配置启动构建。v1.5.2 和 v1.5.3 仅启用 Windows x64，GitHub 的全平台 Latest 保留 v1.5.0。其他新版本默认使用下列三个原生 runner。
 
 | 系统与架构 | Runner | 安装产物（以 1.1.0 为例） |
 | --- | --- | --- |

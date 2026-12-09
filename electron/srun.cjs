@@ -113,6 +113,7 @@ async function srunOperation(profile, operation, context = {}, requester = porta
   }
   const result = value => ({ online: value.online, ...(value.ip ? { ip: value.ip } : {}), portalUrl: `${origin}/`, message: value.online ? '已通过深澜校园网认证。' : '当前未通过深澜校园网认证。' });
   let current = await status();
+  if (operation === 'login' && current.online && context.requireNewLogin) return { ...result(current), alreadyOnline: true };
   if (operation === 'status' || operation === 'login' && current.online || operation === 'logout' && !current.online) return result(current);
 
   async function acId() {

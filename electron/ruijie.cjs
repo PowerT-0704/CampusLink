@@ -80,11 +80,12 @@ function encryptPassword(password, mac, publicKey) {
   return rsaEncrypt(`${password}>${mac}`, publicKey);
 }
 
-function allowedUrl(value, base, profile) {
+function allowedUrl(value, base, profile, approvedPortal) {
   let url;
   try { url = new URL(value, base); } catch { throw new CampusError('锐捷认证页返回了无效跳转地址。', 'PORTAL_REDIRECT'); }
   const origins = new Set([new URL(profile.homepage).origin, ...(profile.ruijie.redirectOrigins || [])]);
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash || !origins.has(url.origin)) throw new CampusError('锐捷认证页跳转到了方案未允许的地址，请核对认证入口和允许的跳转源。', 'PORTAL_REDIRECT');
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash) throw new CampusError('锐捷认证页返回了无效跳转地址。', 'PORTAL_REDIRECT');
+  if (!origins.has(url.origin)) throw new CampusError('锐捷认证页跳转到了方案未允许的地址，请核对认证入口和允许的跳转源。', approvedPortal ? 'NETWORK_PORTAL_CHANGED' : 'PORTAL_REDIRECT');
   return url;
 }
 
@@ -122,7 +123,7 @@ function userIndexFrom(url, text = '') {
   return value.length <= 512 && !/[\u0000-\u0020]/.test(value) ? value : '';
 }
 
-function createPortalSession(profile, requester, onSecret) {
+function createPortalSession(profile, requester, onSecret, approvedPortal) {
   const cookies = new Map();
   let discoveredEntry = profile.discoveredEntry;
   let landingUrl;
@@ -171,12 +172,12 @@ function createPortalSession(profile, requester, onSecret) {
       const response = await send(current, { method: 'GET', allowRedirect: true });
       if (response.status >= 300 && response.status < 400) {
         if (!response.location) throw new CampusError('锐捷认证页未提供跳转目标。', 'PORTAL_REDIRECT');
-        current = allowedUrl(response.location, current, profile);
+        current = allowedUrl(response.location, current, profile, approvedPortal);
         continue;
       }
       const target = htmlTarget(response.body);
       if (target) {
-        const next = allowedUrl(target, current, profile);
+        const next = allowedUrl(target, current, profile, approvedPortal);
         // Portals ship literal self-navigation inside helper functions (for
         // example the success page's `window.location="./success.jsp"`).
         // Ignore a helper's refresh while preserving real same-path redirects
@@ -222,7 +223,10 @@ function createPortalSession(profile, requester, onSecret) {
       },
       body,
     });
-    if (response.status >= 300 && response.status < 400) throw new CampusError('锐捷接口返回了未允许的跳转。', 'PORTAL_REDIRECT');
+    if (response.status >= 300 && response.status < 400) {
+      if (response.location) allowedUrl(response.location, url, profile, approvedPortal);
+      throw new CampusError('锐捷接口返回了未允许的跳转。', 'PORTAL_REDIRECT');
+    }
     if (response.status < 200 || response.status >= 300) throw new CampusError('锐捷认证服务器暂时不可用。', 'HTTP_ERROR');
     const data = parseJsonOrJsonp(response.body);
     if (!data || typeof data !== 'object' || Array.isArray(data) || (method !== 'pageInfo' && typeof data.result !== 'string')) throw new CampusError('锐捷认证服务器返回了无法识别的结果。', 'INVALID_RESPONSE');
@@ -232,7 +236,7 @@ function createPortalSession(profile, requester, onSecret) {
   return { discover, api, remember };
 }
 
-async function readRuijieOverview(profile, requester) {
+async function readRuijieOverview(profile, requester, onDeviceEntry) {
   const origin = new URL(profile.homepage).origin;
   const request = (url, options, timeout) => {
     if (new URL(url).origin !== origin) throw new CampusError('门户信息来源无效。', 'PORTAL_REDIRECT');
@@ -242,14 +246,15 @@ async function readRuijieOverview(profile, requester) {
   const session = await portal.discover();
   if (!session.online || !session.userIndex) return { status: 'unavailable' };
   const response = await portal.api('getOnlineUserInfo', { userIndex: session.userIndex });
-  if (response.result.toLowerCase() !== 'success') return { status: 'unavailable' };
+  if (response.result.trim().toLowerCase() !== 'success') return { status: 'unavailable' };
   const name = typeof response.userName === 'string' ? response.userName.trim() : '';
   const displayName = name && name.length <= 80 && !/[<>\p{C}]/u.test(name) ? name : null;
   let cards = response.ballInfo;
   if (typeof cards === 'string' && cards.length <= 65536) {
     try { cards = JSON.parse(cards); } catch { cards = null; }
   }
-  const deviceCards = Array.isArray(cards) ? cards.filter(card => card?.displayName === '在线设备') : [];
+  const deviceCards = Array.isArray(cards) ? cards.filter(card => (card?.id === 'onlinedevice' && card.type === 'deviceNum') || card?.displayName === '在线设备') : [];
+  if (deviceCards.length === 1) onDeviceEntry?.(deviceCards[0].url);
   const value = deviceCards.length === 1 ? String(deviceCards[0].value ?? '').trim() : '';
   const count = /^\d{1,5}$/.test(value) ? Number(value) : null;
   return displayName || count !== null ? { status: 'ready', name: displayName, deviceCount: count } : { status: 'unavailable' };
@@ -274,10 +279,10 @@ function rejected(data, operation) {
 }
 
 async function ruijieOperation(profile, operation, context, requester, onSecret = () => {}) {
-  const portal = createPortalSession(profile, requester, onSecret);
+  const portal = createPortalSession(profile, requester, onSecret, context.approvedPortal);
   const status = await portal.discover();
   if (operation === 'status') return { online: status.online, message: status.message };
-  if (operation === 'login' && status.online) return { online: true, message: '当前设备已通过锐捷校园网认证，无需重复登录。' };
+  if (operation === 'login' && status.online) return { online: true, message: '当前设备已通过锐捷校园网认证，无需重复登录。', ...(context.requireNewLogin ? { alreadyOnline: true } : {}) };
   if (operation === 'logout' && !status.online) return { online: false, message: '当前设备已退出锐捷校园网认证。' };
   if (!['login', 'logout'].includes(operation)) throw new CampusError('不支持的锐捷操作。', 'UNSUPPORTED_OPERATION');
   let data;

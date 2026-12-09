@@ -12,6 +12,9 @@ const { emptyPreferences, modes, readNetworkPreferences } = require('./campus-ne
 const { min: minInterval, max: maxInterval, defaultSeconds } = require('./guard-interval.json');
 const { readRuijieOverview } = require('./ruijie.cjs');
 
+const transientStatusErrors = new Set(['TIMEOUT', 'NETWORK_ERROR', 'HTTP_ERROR', 'PORTAL_REDIRECT']);
+const sameNetworkAdapter = (left, right) => left.networkId === right.networkId && left.index === right.index && left.type === right.type;
+
 const defaults = () => ({ profileId: defaultProfile.id, username: '', rememberPassword: false, autoLaunch: false, autoConnect: false, autoReconnect: true, reconnectIntervalSeconds: defaultSeconds, minimizeToTray: true, efficiencyMode: false, appearance: 'liquid', accountVisibility: 'masked', parameters: profileParameters(defaultProfile) });
 const IDLE = (selected = false) => ({ status: 'idle', message: selected ? '准备就绪，连接校园网络后即可认证。' : '请先前往「连接方案」选择适合学校的连接方案。' });
 
@@ -26,7 +29,12 @@ class CampusService extends EventEmitter {
     this.networkPreferences = emptyPreferences();
     this.networkRunning = false;
     this.networkPending = null;
+    this.foregroundPending = null;
+    this.foregroundWaiting = null;
+    this.lastStatusScope = null;
+    this.recoveryPhase = null;
     this.networkStartup = true;
+    this.blockedPortalRecords = new Set();
     this.portalOverview = null;
     this.portalRevision = 0;
     this.lastStatusError = '';
@@ -41,6 +49,8 @@ class CampusService extends EventEmitter {
     this.externalProfiles = [];
     this.credential = null;
     this.memoryCredential = null;
+    this.savedAccounts = [];
+    this.selectedAccount = null;
     this.credentialMessage = '';
     this.credentialPendingSave = false;
     this.credentialRevision = 0;
@@ -91,8 +101,10 @@ class CampusService extends EventEmitter {
     this.scheduleMonitor();
   }
   scheduleMonitor() {
-    if (!this.monitoring() || this.monitorRunning || this.monitorTimer !== null) return;
-    if (this.network && (this.networkRunning || !this.network.current?.record || !this.network.usable(this.network.current))) return;
+    const scope = this.network?.current;
+    if (!this.monitoring() && !(scope && this.networkStartup && this.startupCredentials())) return;
+    if (this.monitorRunning || this.monitorTimer !== null) return;
+    if (this.network && (this.networkRunning || !scope?.record || !this.network.usable(scope) || this.portalChanged(scope))) return;
     const version = ++this.timerVersion;
     this.monitorTimer = this.setTimer(() => {
       if (version !== this.timerVersion) return;
@@ -101,16 +113,38 @@ class CampusService extends EventEmitter {
     }, this.settings.reconnectIntervalSeconds * 1000);
     this.monitorTimer?.unref?.();
   }
+  currentAccount() {
+    return this.selectedAccount?.profileId === this.settings.profileId ? this.selectedAccount : this.settings;
+  }
   sameReconnectIdentity(context) {
-    return context?.profileId === this.settings.profileId && context.username === this.settings.username && JSON.stringify(context.parameters) === JSON.stringify(this.settings.parameters);
+    const active = this.currentAccount();
+    return context?.profileId === active.profileId && context.username === active.username && JSON.stringify(context.parameters) === JSON.stringify(active.parameters);
   }
   reconnectCredentials() {
     if (this.sameReconnectIdentity(this.reconnectContext) && this.reconnectContext.password) return { ...this.reconnectContext };
+    if (this.selectedAccount) {
+      const { profileId, username, password, parameters } = this.selectedAccount;
+      return profileId === this.settings.profileId && password ? { profileId, username, password, parameters } : null;
+    }
     if (!this.settings.rememberPassword || this.credential?.profileId !== this.settings.profileId || this.credential?.username !== this.settings.username) return null;
     try {
       const password = this.decryptPassword();
       return password ? { profileId: this.settings.profileId, username: this.settings.username, password, parameters: this.settings.parameters } : null;
     } catch { return null; }
+  }
+  startupCredentials() {
+    if (!this.settings.autoConnect || !this.settings.rememberPassword || !this.credential || this.reconnectPaused) return null;
+    const password = this.decryptPassword();
+    return password ? { profileId: this.settings.profileId, username: this.settings.username, password, parameters: this.settings.parameters } : null;
+  }
+  portalChanged(scope) {
+    return Boolean(scope?.record && this.blockedPortalRecords.has(scope.record.id));
+  }
+  blockPortal(scope) {
+    if (!scope?.record) return;
+    this.blockedPortalRecords.add(scope.record.id);
+    this.network.proof = null;
+    this.cancelMonitorTimer();
   }
   async monitorTick() {
     if (this.network) return this.runNetworkCheck();
@@ -133,7 +167,7 @@ class CampusService extends EventEmitter {
       }
       this.reconnectWarning = false;
       this.log('info', '检测到校园网认证已断开，正在自动重连。', false);
-      await this.connect(context, { automatic: true });
+      await this.connect(context, { automatic: true, account: Boolean(this.selectedAccount) });
     } catch (error) {
       if (this.monitoring()) this.log('warning', this.networkError(error), true, this.errorDetails(error));
     } finally {
@@ -148,6 +182,7 @@ class CampusService extends EventEmitter {
     this.stopMonitoring();
     this.reconnectContext = null;
     this.memoryCredential = null;
+    this.selectedAccount = null;
     if (this.session) delete this.session.password;
   }
   profile(id = this.settings.profileId) {
@@ -173,6 +208,15 @@ class CampusService extends EventEmitter {
       this.settings = this.validatedSettings(settings);
       this.networkPreferences = readNetworkPreferences(saved.networkPreferences,
         id => [...builtinProfiles, ...this.externalProfiles].some(profile => profile.id === id));
+      const knownProfiles = new Set([...builtinProfiles, ...this.externalProfiles].map(profile => profile.id));
+      for (const record of Array.isArray(saved.savedAccounts) ? saved.savedAccounts : []) {
+        if (!record || !knownProfiles.has(record.profileId) || typeof record.username !== 'string' || !record.username ||
+            record.username !== record.username.trim() || record.username.length > 200 || /[\r\n\u0000]/.test(record.username) ||
+            typeof record.encrypted !== 'string' || !record.encrypted || record.encrypted.length >= 20000 ||
+            this.savedAccounts.some(item => item.profileId === record.profileId && item.username === record.username)) continue;
+        const { profileId, username, encrypted } = record;
+        this.savedAccounts.push({ profileId, username, encrypted, ...(record.startup === true ? { startup: true, autoConnect: record.autoConnect === true } : {}) });
+      }
       this.onboardingComplete = saved.onboardingComplete !== false;
       this.appInfo.firstRun = !this.onboardingComplete;
       const cred = saved.credential;
@@ -201,11 +245,11 @@ class CampusService extends EventEmitter {
       if (this.credentialMessage) this.log('warning', this.credentialMessage, false);
       if (!this.appInfo.packaged) this.settings.autoLaunch = false;
     } catch {
-      this.settings = defaults(); this.networkPreferences = emptyPreferences(); this.externalProfiles = []; this.credential = null; this.memoryCredential = null;
+      this.settings = defaults(); this.networkPreferences = emptyPreferences(); this.externalProfiles = []; this.credential = null; this.memoryCredential = null; this.savedAccounts = [];
       this.log('warning', '本地配置无法读取，已使用默认设置。原文件将保留至下次保存。', false);
     }
   }
-  persist({ settings = this.settings, profiles = this.externalProfiles, credential = this.credential, onboardingComplete = this.onboardingComplete, networkPreferences = this.networkPreferences } = {}) {
+  persist({ settings, profiles, credential, onboardingComplete, networkPreferences, savedAccounts }) {
     const temp = `${this.file}.${process.pid}.${randomUUID()}.tmp`;
     const stored = settings.rememberPassword && credential ? { profileId: credential.profileId, username: credential.username, encrypted: credential.encrypted } : null;
     if (stored && (typeof stored.encrypted !== 'string' || !stored.encrypted)) throw new Error('密码尚未加密，未保存本地配置。');
@@ -213,12 +257,22 @@ class CampusService extends EventEmitter {
     const { efficiencyMode, ...persistedSettings } = settings;
     const shortInterval = settings.reconnectIntervalSeconds < 5;
     if (shortInterval) persistedSettings.reconnectIntervalSeconds = 5;
-    const content = JSON.stringify({ version: 1, settings: persistedSettings, profiles, credential: stored, onboardingComplete, ...(efficiencyMode ? { efficiencyMode } : {}), ...(shortInterval ? { shortReconnectIntervalSeconds: settings.reconnectIntervalSeconds } : {}), ...(networkPreferences.mode !== 'auto' || networkPreferences.records.length ? { networkPreferences } : {}) }, null, 2);
+    const content = JSON.stringify({ version: 1, settings: persistedSettings, profiles, credential: stored, onboardingComplete, ...(savedAccounts.length ? { savedAccounts } : {}), ...(efficiencyMode ? { efficiencyMode } : {}), ...(shortInterval ? { shortReconnectIntervalSeconds: settings.reconnectIntervalSeconds } : {}), ...(networkPreferences.mode !== 'auto' || networkPreferences.records.length ? { networkPreferences } : {}) }, null, 2);
+    if (Buffer.byteLength(content, 'utf8') > 1024 * 1024) throw new Error('本地配置已达容量上限，请移除不用的方案或账号后重试。');
     try { fs.mkdirSync(this.directory, { recursive: true }); fs.writeFileSync(temp, content, { mode: 0o600, flag: 'wx' }); fs.renameSync(temp, this.file); }
     catch { try { fs.unlinkSync(temp); } catch {} throw new Error('无法保存本地配置，请检查文件夹权限。'); }
   }
-  commit({ settings = this.settings, profiles = this.externalProfiles, credential = this.credential, memoryCredential = this.memoryCredential, onboardingComplete = this.onboardingComplete, networkPreferences = this.networkPreferences } = {}) {
-    this.persist({ settings, profiles, credential, onboardingComplete, networkPreferences });
+  commit({ settings = this.settings, profiles = this.externalProfiles, credential = this.credential, memoryCredential = this.memoryCredential, onboardingComplete = this.onboardingComplete, networkPreferences = this.networkPreferences, savedAccounts = this.savedAccounts, preservePreviousAccount = false } = {}) {
+    const previous = this.credential;
+    const profileChanged = settings.profileId !== this.settings.profileId;
+    if (previous && (profileChanged || preservePreviousAccount)) {
+      const archived = { ...previous, ...(profileChanged ? { startup: true, autoConnect: this.settings.autoConnect } : {}) };
+      savedAccounts = [...savedAccounts.filter(item => item.profileId !== archived.profileId || item.username !== archived.username), archived];
+    }
+    const knownProfiles = new Set([...builtinProfiles, ...profiles].map(profile => profile.id));
+    savedAccounts = savedAccounts.filter(item => knownProfiles.has(item.profileId) && (!credential || item.profileId !== credential.profileId || item.username !== credential.username));
+    this.persist({ settings, profiles, credential, onboardingComplete, networkPreferences, savedAccounts });
+    this.savedAccounts = savedAccounts;
     this.networkPreferences = networkPreferences;
     this.settings = settings; this.externalProfiles = profiles; this.credential = credential; this.memoryCredential = memoryCredential;
     this.onboardingComplete = onboardingComplete; this.appInfo.firstRun = !onboardingComplete;
@@ -238,12 +292,18 @@ class CampusService extends EventEmitter {
       return { credential: { profileId, username, encrypted: encrypted.toString('base64') }, memoryCredential, rememberPassword: true };
     } catch { throw new Error('系统加密保存未完成，原有密码未更改。请重试，或取消记住密码后仅在本次运行中使用。'); }
   }
+  readStoredPassword(credential) {
+    if (!credential || !this.storageAvailable()) return '';
+    try {
+      const password = this.safeStorage.decryptString(Buffer.from(credential.encrypted, 'base64'));
+      return typeof password === 'string' && password && password.length <= 1024 && !/[\r\n\u0000]/.test(password) ? password : '';
+    } catch { return ''; }
+  }
   restoreCredentials() {
     if (!this.credential) return false;
     try {
-      if (!this.storageAvailable()) throw new Error('unavailable');
-      const password = this.safeStorage.decryptString(Buffer.from(this.credential.encrypted, 'base64'));
-      if (typeof password !== 'string' || !password || password.length > 1024 || /[\r\n\u0000]/.test(password)) throw new Error('invalid');
+      const password = this.readStoredPassword(this.credential);
+      if (!password) throw new Error('unavailable');
       this.memoryCredential = { profileId: this.credential.profileId, username: this.credential.username, password };
       this.credentialMessage = '';
       return true;
@@ -262,19 +322,21 @@ class CampusService extends EventEmitter {
     return this.publish();
   }
   completeOnboarding(input) {
-    keys(input, ['skip', 'username', 'password', 'rememberPassword', 'reconnectIntervalSeconds', 'networkMode'], '首次引导');
+    keys(input, ['skip', 'username', 'password', 'rememberPassword', 'reconnectIntervalSeconds', 'networkMode', 'appearance'], '首次引导');
+    const appearance = input.appearance === undefined ? this.settings.appearance : input.appearance;
+    if (appearance !== 'classic' && appearance !== 'liquid') throw new Error('界面外观设置无效。');
     const modeChanged = input.networkMode !== undefined && input.networkMode !== this.networkPreferences.mode;
     if (input.networkMode !== undefined && (!this.network || !modes.includes(input.networkMode))) throw new Error('接入模式无效。');
     const networkPreferences = modeChanged ? { ...this.networkPreferences, mode: input.networkMode } : this.networkPreferences;
     const reconnectIntervalSeconds = input.reconnectIntervalSeconds === undefined ? this.settings.reconnectIntervalSeconds : input.reconnectIntervalSeconds;
     const intervalChanged = reconnectIntervalSeconds !== this.settings.reconnectIntervalSeconds;
     if (input.skip === true) {
-      keys(input, ['skip', 'networkMode', 'reconnectIntervalSeconds'], '跳过引导');
-      const settings = this.validatedSettings({ ...this.settings, reconnectIntervalSeconds });
+      keys(input, ['skip', 'networkMode', 'reconnectIntervalSeconds', 'appearance'], '跳过引导');
+      const settings = this.validatedSettings({ ...this.settings, reconnectIntervalSeconds, appearance });
       this.commit({ settings, onboardingComplete: true, networkPreferences });
     } else {
       if (input.skip !== undefined) throw new Error('首次引导选项无效。');
-      this.setCredentials({ username: input.username, password: input.password, rememberPassword: input.rememberPassword }, { onboardingComplete: true, reconnectIntervalSeconds, networkPreferences, notify: false });
+      this.setCredentials({ username: input.username, password: input.password, rememberPassword: input.rememberPassword }, { onboardingComplete: true, reconnectIntervalSeconds, networkPreferences, appearance, notify: false });
     }
     if (intervalChanged) this.cancelMonitorTimer();
     if (modeChanged) void this.onNetworkChanged().catch(() => {});
@@ -290,7 +352,15 @@ class CampusService extends EventEmitter {
     const available = Boolean(this.decryptPassword());
     const credentialStatus = { storage: this.credential ? 'encrypted' : available ? 'session' : 'none', available, needsRetry: Boolean((this.credential && !available) || (this.credentialPendingSave && available)), message: this.credentialMessage };
     const portalSessionId = this.currentPortalOverview()?.id;
-    return structuredClone({ settings: this.settings, portalSessionId, hasPassword: Boolean(this.credential && available), credentialStatus, ...(this.network ? { network: this.network.view(this.networkPreferences, this.settings.profileId) } : {}), profiles: [...builtinProfiles.map(p => publicProfile(p, true)), ...this.externalProfiles.map(p => publicProfile(p))], connection: { ...this.connection, refreshing: this.refreshing, canDisconnect: Boolean(this.session || this.connection.status === 'connected'), monitoring: this.monitoring() && (!this.network || Boolean(this.network.current?.record && this.network.usable(this.network.current))), reconnectPaused: this.reconnectPaused }, logs: this.logs, app: { ...this.appInfo, secureStorage: this.storageAvailable() } });
+    const savedAccounts = this.savedAccounts.filter(item => item.profileId === this.settings.profileId && item.username !== this.settings.username)
+      .map(({ username }) => ({ username, startup: false, encrypted: true }));
+    if (this.settings.username) savedAccounts.unshift({ username: this.settings.username, startup: Boolean(this.credential), encrypted: Boolean(this.credential) });
+    const selected = this.selectedAccount;
+    const selectedAccount = selected && {
+      username: selected.username,
+      credentialStatus: { storage: selected.saved ? 'encrypted' : selected.password ? 'session' : 'none', available: Boolean(selected.password), needsRetry: Boolean(selected.saveError), message: selected.saveError || '' },
+    };
+    return structuredClone({ settings: this.settings, portalSessionId, savedAccounts, selectedAccount, sessionUsername: this.session?.username, hasPassword: Boolean(this.credential && available), credentialStatus, ...(this.network ? { network: this.network.view(this.networkPreferences, this.settings.profileId) } : {}), profiles: [...builtinProfiles.map(p => publicProfile(p, true)), ...this.externalProfiles.map(p => publicProfile(p))], connection: { ...this.connection, ...(this.recoveryPhase ? { recoveryPhase: this.recoveryPhase } : {}), refreshing: this.refreshing, canDisconnect: Boolean(this.session || this.connection.status === 'connected'), monitoring: this.monitoring() && (!this.network || Boolean(this.network.current?.record && this.network.usable(this.network.current) && !this.portalChanged(this.network.current))), reconnectPaused: this.reconnectPaused }, logs: this.logs, app: { ...this.appInfo, secureStorage: this.storageAvailable() } });
   }
   currentPortalOverview() {
     const scope = this.network?.current;
@@ -302,21 +372,23 @@ class CampusService extends EventEmitter {
       return null;
     }
     const cached = this.portalOverview;
-    if (cached?.signal === scope.signal && cached.username === this.settings.username) return cached;
+    const username = this.session?.username || this.currentAccount().username;
+    if (cached?.signal === scope.signal && cached.username === username) return cached;
     if (!connected) return null;
-    this.portalOverview = { id: ++this.portalRevision, signal: scope.signal, username: this.settings.username };
+    this.portalOverview = { id: ++this.portalRevision, signal: scope.signal, username };
     return this.portalOverview;
   }
   async getPortalOverview(id, refresh) {
     const entry = this.currentPortalOverview();
     if (!entry || entry.id !== id || typeof refresh !== 'boolean') return null;
     if (!entry.pending && (refresh || entry.value === undefined) && this.connection.status === 'connected') {
-      const request = this.network.requester(this.network.current, defaultProfile, 5000);
+      let localAddress;
+      const request = this.network.requester(this.network.current, defaultProfile, 5000, address => { localAddress = address; });
       entry.pending = readRuijieOverview(defaultProfile, request).catch(() => ({ status: 'unavailable' })).then(value => {
         entry.pending = null;
         if (this.currentPortalOverview() !== entry) return null;
-        entry.value = value;
-        return value;
+        entry.value = { ...value, ...(localAddress ? { localAddress } : {}) };
+        return entry.value;
       });
     }
     return entry.pending ? await entry.pending : entry.value ?? null;
@@ -340,15 +412,17 @@ class CampusService extends EventEmitter {
     const previousSettings = this.settings;
     const changedProfile = patch.profileId !== undefined && patch.profileId !== this.settings.profileId;
     if (changedProfile && (this.session || this.connection.status === 'connected')) throw new Error('请先断开当前认证，再切换连接方案。');
-    const next = this.validatedSettings({ ...this.settings, ...patch, parameters: changedProfile ? (patch.parameters || {}) : (patch.parameters || this.settings.parameters) });
+    const archived = changedProfile ? this.savedAccounts.find(item => item.profileId === patch.profileId && item.startup) : null;
+    const next = this.validatedSettings({ ...this.settings, ...(changedProfile ? { username: archived?.username ?? '', rememberPassword: Boolean(archived), autoConnect: archived?.autoConnect ?? false } : {}), ...patch, parameters: changedProfile ? (patch.parameters || {}) : (patch.parameters || this.settings.parameters) });
     const changedIdentity = next.profileId !== this.settings.profileId || next.username !== this.settings.username;
     if (changedIdentity && (this.session || this.connection.status === 'connected')) throw new Error('请先断开当前认证，再更改账号或连接方案。');
-    const credential = !next.rememberPassword || changedIdentity ? null : this.credential;
-    const memoryCredential = changedIdentity ? null : this.memoryCredential;
+    const credential = next.rememberPassword ? (changedIdentity ? (archived?.username === next.username ? archived : null) : this.credential) : null;
+    const archivedPassword = archived && credential === archived ? this.readStoredPassword(archived) : '';
+    const memoryCredential = changedIdentity ? (archivedPassword ? { profileId: next.profileId, username: next.username, password: archivedPassword } : null) : this.memoryCredential;
     if (!this.storageAvailable() && !credential) next.rememberPassword = false;
     if (patch.autoConnect === true && !next.profileId) throw new Error('请先前往「连接方案」选择连接方案，再启用自动连接。');
     if (patch.autoConnect === true && (!next.rememberPassword || !credential || !this.decryptPassword())) throw new Error('请先在「应用设置 → 密码管理」保存账号密码，再启用自动连接。');
-    if (!next.rememberPassword || changedIdentity) next.autoConnect = false;
+    if (!next.rememberPassword || (changedIdentity && !credential)) next.autoConnect = false;
     if (next.autoConnect && !credential) throw new Error('请先在「应用设置 → 密码管理」保存账号密码，再启用自动连接。');
     if (next.autoConnect && this.profile(next.profileId).protocol === 'http' && !this.profile(next.profileId).operations.status) throw new Error('启用自动连接需要方案提供只读状态查询。');
     const changedAutoLaunch = next.autoLaunch !== previousSettings.autoLaunch;
@@ -382,7 +456,7 @@ class CampusService extends EventEmitter {
       this.armMonitoring();
     }
     if (next.reconnectIntervalSeconds !== previousSettings.reconnectIntervalSeconds) { this.cancelMonitorTimer(); this.scheduleMonitor(); }
-    if (changedProfile) this.connection = IDLE(Boolean(next.profileId));
+    if (changedProfile) { this.selectedAccount = null; this.connection = IDLE(Boolean(next.profileId)); }
     return this.publish();
   }
   setAppearance(value) {
@@ -398,13 +472,17 @@ class CampusService extends EventEmitter {
     this.commit({ settings: { ...this.settings, accountVisibility: value } });
     return this.publish();
   }
+  enableEfficiencyMode() {
+    this.commit({ settings: { ...this.settings, minimizeToTray: true, efficiencyMode: true } });
+    return this.publish();
+  }
   refreshAutoLaunch(fallback) {
     let actual = fallback.autoLaunch;
     try { const value = this.readAutoLaunch?.(); if (typeof value === 'boolean') actual = value; }
     catch { /* Report the failed operation even when a system state read fails. */ }
     this.settings = { ...fallback, autoLaunch: actual };
   }
-  setCredentials(input, { onboardingComplete = this.onboardingComplete, reconnectIntervalSeconds = this.settings.reconnectIntervalSeconds, networkPreferences = this.networkPreferences, notify = true } = {}) {
+  setCredentials(input, { onboardingComplete = this.onboardingComplete, reconnectIntervalSeconds = this.settings.reconnectIntervalSeconds, networkPreferences = this.networkPreferences, appearance = this.settings.appearance, notify = true } = {}) {
     // Saving credentials remains available while a read-only startup check runs.
     // Commit before changing any active session or reconnect context.
     keys(input, ['username', 'password', 'rememberPassword'], '账号密码');
@@ -414,7 +492,7 @@ class CampusService extends EventEmitter {
     if (input.rememberPassword !== undefined && typeof input.rememberPassword !== 'boolean') throw new Error('记住密码设置无效。');
     const changedIdentity = username !== this.settings.username;
     const prepared = this.prepareCredential(this.settings.profileId, username, input.password, input.rememberPassword ?? true);
-    const settings = this.validatedSettings({ ...this.settings, username, rememberPassword: prepared.rememberPassword, reconnectIntervalSeconds, ...((changedIdentity || !prepared.rememberPassword) ? { autoConnect: false } : {}) });
+    const settings = this.validatedSettings({ ...this.settings, username, rememberPassword: prepared.rememberPassword, reconnectIntervalSeconds, appearance, ...((changedIdentity || !prepared.rememberPassword) ? { autoConnect: false } : {}) });
     this.commit({ settings, credential: prepared.credential, memoryCredential: prepared.memoryCredential, onboardingComplete, networkPreferences });
     this.credentialPendingSave = Boolean((input.rememberPassword ?? true) && !prepared.rememberPassword);
     this.credentialMessage = !prepared.rememberPassword && (input.rememberPassword ?? true) ? '系统加密暂不可用，密码仅在本次运行中使用；启动自动连接已关闭。' : '';
@@ -432,7 +510,88 @@ class CampusService extends EventEmitter {
     // Decrypt once at startup or explicit retry, never for every UI snapshot.
     return this.memoryCredential?.profileId === this.settings.profileId && this.memoryCredential.username === this.settings.username ? this.memoryCredential.password : '';
   }
-  async connect(input, { automatic = false, networkScope } = {}) {
+  accountRecord(username) {
+    if (this.credential?.username === username) return this.credential;
+    return this.savedAccounts.find(item => item.profileId === this.settings.profileId && item.username === username);
+  }
+  saveConnectedAccount(context) {
+    const { profileId, username, password } = context;
+    const prepared = this.prepareCredential(profileId, username, password, true);
+    if (!prepared.credential) throw new Error('系统加密暂不可用，密码仅在本次运行中使用。');
+    if (!this.settings.username || username === this.settings.username) {
+      this.commit({ settings: { ...this.settings, username, rememberPassword: true, parameters: context.parameters }, credential: prepared.credential, memoryCredential: prepared.memoryCredential });
+      this.credentialPendingSave = false;
+      this.credentialMessage = '';
+    } else {
+      this.commit({ settings: { ...this.settings, parameters: context.parameters }, savedAccounts: [...this.savedAccounts.filter(item => item.profileId !== profileId || item.username !== username), prepared.credential] });
+    }
+  }
+  retryAccountSave() {
+    this.assertIdle();
+    const active = this.selectedAccount;
+    if (!active?.password || active.profileId !== this.settings.profileId) throw new Error('没有可保存的本次账号密码。');
+    this.saveConnectedAccount(active);
+    active.saved = true;
+    active.saveError = '';
+    return this.publish();
+  }
+  setStartupAccount(username) {
+    this.assertIdle();
+    const record = this.accountRecord(username);
+    const password = this.readStoredPassword(record);
+    if (!password) throw new Error('请先保存并确认能读取该账号的密码。');
+    if (this.credential === record) return this.snapshot();
+    const active = this.selectedAccount || (this.session && {
+      ...this.session, password: this.session.password || (this.session.username === this.settings.username ? this.decryptPassword() : ''),
+      saved: Boolean(this.accountRecord(this.session.username)),
+    });
+    this.commit({ settings: { ...this.settings, username: record.username, rememberPassword: true }, credential: record,
+      memoryCredential: { profileId: record.profileId, username: record.username, password }, preservePreviousAccount: true });
+    this.credentialMessage = '';
+    this.credentialPendingSave = false;
+    this.selectedAccount = active || null;
+    return this.publish();
+  }
+  async connectAccount(input) {
+    this.assertIdle();
+    keys(input, ['profileId', 'username', 'password', 'rememberPassword', 'parameters', 'replace', 'acceptExisting'], '账号连接请求');
+    if (input.profileId !== this.settings.profileId) throw new Error('连接方案已变化，请重新选择账号。');
+    if (input.replace !== undefined && typeof input.replace !== 'boolean') throw new Error('账号切换选项无效。');
+    if (input.acceptExisting !== undefined && typeof input.acceptExisting !== 'boolean') throw new Error('账号连接选项无效。');
+    const { profileId, replace, acceptExisting, ...fields } = input;
+    const next = this.validatedSettings({ ...this.settings, username: fields.username, rememberPassword: fields.rememberPassword ?? false, parameters: fields.parameters ?? this.settings.parameters });
+    if (!next.username) throw new Error('请输入校园网账号。');
+    const recognizeOnline = acceptExisting === true && !replace && next.username === this.currentAccount().username;
+    if (recognizeOnline && this.connection.status === 'connected') return this.snapshot();
+    if (fields.password !== undefined && (typeof fields.password !== 'string' || fields.password.length > 1024 || /[\r\n\u0000]/.test(fields.password))) throw new Error('密码格式无效。');
+    const record = this.accountRecord(next.username);
+    const selected = this.selectedAccount;
+    const stored = next.username === this.settings.username ? this.decryptPassword() || this.readStoredPassword(record) : this.readStoredPassword(record);
+    const password = fields.password || (selected?.username === next.username && selected.password) || stored;
+    if (!password) {
+      if (recognizeOnline) {
+        const status = await this.checkStatus({ observeOnly: true });
+        if (status.connection.status === 'connected') return status;
+      }
+      throw new Error(record ? '无法读取已保存密码，请重新输入密码。' : '请输入校园网密码。');
+    }
+    let previousScope;
+    if (this.session || this.connection.status === 'connected') {
+      if (!replace) throw new Error('当前设备已认证，请先确认注销后再切换账号。');
+      previousScope = this.network?.current;
+      if (this.network && !this.network.usable(previousScope)) throw new Error('网络已变化，请先检测当前连接。');
+      const result = await this.disconnect({ expectedScope: previousScope });
+      if (result.connection.status !== 'idle' || result.connection.canDisconnect) return result;
+    }
+    const usingStoredPassword = Boolean(record && (stored === password || selected?.username === next.username && selected.saved && selected.password === password));
+    return this.connect({ profileId, username: next.username, password, parameters: next.parameters, rememberPassword: fields.rememberPassword ?? false },
+      { account: true, saveAccount: Boolean(fields.password && fields.rememberPassword), usingStoredPassword, previousScope, recognizeOnline });
+  }
+  connectCurrent() {
+    const active = this.selectedAccount;
+    return active ? this.connectAccount({ profileId: active.profileId, username: active.username, parameters: active.parameters, acceptExisting: true }) : this.connect({});
+  }
+  async connect(input, { automatic = false, networkScope, account = false, saveAccount = false, usingStoredPassword = false, previousScope, recognizeOnline = false } = {}) {
     if (this.disposed) throw new Error('应用已停止，无法继续连接。');
     this.assertIdle();
     keys(input, ['profileId', 'username', 'password', 'rememberPassword', 'parameters'], '连接请求');
@@ -444,8 +603,12 @@ class CampusService extends EventEmitter {
       this.assertIdle();
       if (automatic && (!networkScope?.record || !this.network.usable(networkScope) || this.reconnectPaused)) return this.snapshot();
       if (!this.network.usable(networkScope)) throw this.network.waitError(this.networkPreferences.mode);
+      if (previousScope && !sameNetworkAdapter(networkScope.adapter, previousScope.adapter)) throw new Error('网络已变化，请重新确认账号切换。');
       next.accountVisibility = this.settings.accountVisibility;
+      next.minimizeToTray = this.settings.minimizeToTray;
+      next.efficiencyMode = this.settings.efficiencyMode;
     }
+    if (account && next.profileId !== this.settings.profileId) throw new Error('连接方案已变化，请重新选择账号。');
     if (!next.username) throw new Error('请输入校园网账号。');
     if (this.session || this.connection.status === 'connected') throw new Error('当前已有认证会话，请先检查状态或断开后重试。');
     const sameIdentity = next.profileId === this.settings.profileId && next.username === this.settings.username;
@@ -453,8 +616,9 @@ class CampusService extends EventEmitter {
     const password = input.password || (sameIdentity ? this.decryptPassword() : '');
     if (!password) throw new Error(this.credential ? '已保存密码暂不可读取，请先重试读取已保存密码。' : '请输入校园网密码。');
     let credential = automatic ? this.credential : null;
-    if (automatic && (!sameIdentity || JSON.stringify(next.parameters) !== JSON.stringify(this.settings.parameters))) throw new Error('认证身份已变化，请手动连接。');
-    if (!automatic) {
+    if (automatic && !this.sameReconnectIdentity(next)) throw new Error('认证身份已变化，请手动连接。');
+    if (automatic && this.portalChanged(networkScope)) return this.snapshot();
+    if (!automatic && !account) {
       const prepared = this.prepareCredential(next.profileId, next.username, password, next.rememberPassword);
       next.rememberPassword = prepared.rememberPassword;
       if (!next.rememberPassword) next.autoConnect = false;
@@ -466,10 +630,14 @@ class CampusService extends EventEmitter {
     if (changedContext) { this.stopMonitoring(); this.reconnectContext = null; this.reconnectWarning = false; }
     if (networkScope) this.network.current = networkScope;
     this.networkStartup = false;
-    this.credential = credential;
-    this.settings = next;
+    if (!account) {
+      this.credential = credential;
+      this.settings = next;
+      if (!automatic) this.selectedAccount = null;
+    }
     const credentialRevision = this.credentialRevision;
-    const sessionContext = () => ({ profileId: next.profileId, username: next.username, parameters: next.parameters, ...(credentialRevision === this.credentialRevision ? { password } : this.settings.profileId === next.profileId && this.settings.username === next.username && this.decryptPassword() ? { password: this.decryptPassword() } : {}) });
+    const initialAccountRecord = saveAccount ? this.accountRecord(next.username) : null;
+    const sessionContext = () => ({ profileId: next.profileId, username: next.username, parameters: next.parameters, ...(account || credentialRevision === this.credentialRevision ? { password } : this.settings.profileId === next.profileId && this.settings.username === next.username && this.decryptPassword() ? { password: this.decryptPassword() } : {}) });
     const profile = this.profile();
     const generation = this.monitorGeneration;
     // A new login attempt starts a fresh interval after it finishes. An older
@@ -479,8 +647,15 @@ class CampusService extends EventEmitter {
     this.connection = { status: 'connecting', message: '正在向校园网认证服务器提交认证…' };
     this.log('info', '正在连接校园网。');
     try {
-      const result = await this.perform(profile, 'login', { username: next.username, password, parameters: next.parameters }, networkScope);
+      const result = await this.perform(profile, 'login', { username: next.username, password, parameters: next.parameters, ...(account && !automatic ? { requireNewLogin: true } : {}) }, networkScope);
       if (this.disposed || (networkScope && !this.network.usable(networkScope))) return this.snapshot();
+      if (account && !automatic && result.alreadyOnline) {
+        if (!recognizeOnline) throw new CampusError('当前设备已有认证会话，请确认注销后再切换账号。', 'SESSION_EXISTS');
+        this.connection = { status: 'connected', message: result.message, ip: result.ip, portalUrl: result.portalUrl, checkedAt: new Date().toISOString() };
+        if (!networkScope || networkScope.record) this.armMonitoring();
+        this.log('success', '状态查询：当前已通过校园网认证。', false);
+        return this.publish();
+      }
       if (networkScope && !automatic && result.online) {
         let verified = result;
         if (profile.protocol === 'http') {
@@ -490,7 +665,26 @@ class CampusService extends EventEmitter {
         if (verified?.online) await this.network.confirmOnline(networkScope, verified.portalUrl);
       }
       if (networkScope && !this.network.usable(networkScope)) return this.snapshot();
+      if (account && !automatic && result.online !== true) throw new CampusError('暂未确认登录成功，请先检测网络。', 'VERIFY_FAILED');
       this.session = sessionContext();
+      if (account && !automatic) {
+        const previous = this.selectedAccount;
+        this.selectedAccount = { ...this.session, saved: usingStoredPassword, saveError: previous?.username === next.username && previous.password === password ? previous.saveError : '' };
+        if (saveAccount) {
+          try {
+            if (this.accountRecord(next.username) !== initialAccountRecord) throw new Error('该账号的保存信息刚被修改，请核对后再保存。');
+            this.saveConnectedAccount(this.session);
+            this.selectedAccount.saved = true;
+            this.selectedAccount.saveError = '';
+          } catch (error) { this.selectedAccount.saveError = error.message; }
+        } else if (!this.settings.username || JSON.stringify(next.parameters) !== JSON.stringify(this.settings.parameters)) {
+          try {
+            const firstAccount = !this.settings.username;
+            this.commit({ settings: { ...this.settings, parameters: next.parameters, ...(firstAccount ? { username: next.username, rememberPassword: false } : {}) },
+              ...(firstAccount ? { memoryCredential: this.session } : {}) });
+          } catch (error) { this.log('warning', error.message, false); }
+        }
+      }
       this.connection = { status: 'connected', message: result.message, ip: result.ip, portalUrl: result.portalUrl, since: new Date().toISOString() };
       if (generation === this.monitorGeneration && !this.disposed) {
         if (!automatic) this.reconnectPaused = false;
@@ -501,26 +695,35 @@ class CampusService extends EventEmitter {
       this.log('success', '校园网认证成功。', false);
     } catch (error) {
       if (networkScope && !this.network.usable(networkScope)) return this.snapshot();
-      if (!this.disposed && error instanceof CampusError && error.code === 'VERIFY_FAILED') this.session = sessionContext();
+      if (!this.disposed && error instanceof CampusError && error.code === 'VERIFY_FAILED') {
+        this.session = sessionContext();
+        if (account && !automatic) delete this.session.password;
+      }
       if (error instanceof CampusError && error.code === 'CAPTCHA_REQUIRED') { this.stopMonitoring(); this.reconnectContext = null; }
-      this.connection = { status: 'error', message: this.networkError(error) }; this.log('error', this.connection.message, false, this.errorDetails(error));
+      const sessionExists = error instanceof CampusError && error.code === 'SESSION_EXISTS';
+      const changed = networkScope?.record && error instanceof CampusError && error.code === 'NETWORK_PORTAL_CHANGED';
+      if (changed) this.blockPortal(networkScope);
+      this.connection = { status: sessionExists ? 'connected' : 'error', message: changed ? '校园网认证门户已变化，请手动检查后重新记住。' : this.networkError(error) };
+      this.log(sessionExists ? 'info' : 'error', this.connection.message, false, this.errorDetails(error));
     }
     finally { this.busy = false; this.lastStatusCheck = this.now(); this.scheduleMonitor(); this.resumeNetworkCheck(); }
     return this.publish();
   }
   networkError(error) { return error instanceof CampusError ? error.message : '操作未完成，请检查校园网络或打开认证页重试。'; }
   errorDetails(error) { return { code: error instanceof CampusError ? error.code : 'REQUEST_FAILED', requests: error instanceof CampusError && Array.isArray(error.diagnostics) ? error.diagnostics : [] }; }
-  async disconnect() {
+  async disconnect({ expectedScope } = {}) {
     // The user's intent to log out cancels reconnection immediately, even if
     // another request is busy or the logout request itself later fails.
     this.reconnectPaused = true;
+    this.recoveryPhase = null;
+    this.networkStartup = false;
     this.stopMonitoring();
     this.network?.invalidate();
     this.reconnectContext = null;
     this.publish();
     this.assertIdle();
     this.profile();
-    const context = this.session || { username: this.settings.username, parameters: this.settings.parameters, profileId: this.settings.profileId };
+    const context = this.session || this.currentAccount();
     this.busy = true;
     this.connection = { ...this.connection, status: 'disconnecting', message: '正在退出校园网认证…' }; this.publish();
     let scope;
@@ -529,6 +732,7 @@ class CampusService extends EventEmitter {
       if (this.network) {
         scope = await this.network.open(profile, context.parameters, this.networkPreferences, { manual: true });
         if (!this.network.usable(scope)) throw this.network.waitError(this.networkPreferences.mode);
+        if (expectedScope && !sameNetworkAdapter(scope.adapter, expectedScope.adapter)) throw new CampusError('网络已变化，未执行注销，请重新确认账号切换。', 'NETWORK_CHANGED');
       }
       await this.perform(profile, 'logout', context, scope);
       if (scope && !this.network.usable(scope)) return this.snapshot();
@@ -548,11 +752,12 @@ class CampusService extends EventEmitter {
       ...context, networkRequester: scope.request, approvedPortal: scope.manual ? undefined : scope.record?.portal,
     } : context);
   }
-  async checkStatus({ silent = false, networkScope, candidateOnly = false, allowWaiting = false } = {}) {
+  async checkStatus({ silent = false, networkScope, candidateOnly = false, allowWaiting = false, observeOnly = false, foregroundCheck, onOffline } = {}) {
     if (this.disposed || !this.settings.profileId) return this.snapshot();
     this.assertIdle();
+    const active = this.session || this.currentAccount();
     if (this.network) {
-      networkScope ??= await this.network.open(this.profile(), this.settings.parameters, this.networkPreferences, { trustedOnly: silent, manual: !silent });
+      networkScope ??= await this.network.open(this.profile(), active.parameters, this.networkPreferences, { trustedOnly: silent, manual: !silent });
       this.assertIdle();
       if (!this.network.usable(networkScope)) {
         if (silent || allowWaiting) return this.publish();
@@ -564,29 +769,46 @@ class CampusService extends EventEmitter {
     this.lastStatusError = '';
     this.busy = true;
     this.lastStatusCheck = this.now();
+    this.lastStatusScope = networkScope ?? null;
     this.refreshing = true;
     if (!silent) this.connection = { ...previous, status: 'checking', message: '正在查询校园网认证状态…' };
     if (!candidateOnly) this.publish();
     try {
-      const username = silent && networkScope && !networkScope.record ? '' : this.settings.username;
-      const result = await this.perform(this.profile(), 'status', { username, parameters: this.settings.parameters }, networkScope);
+      const username = silent && networkScope && !networkScope.record ? '' : active.username;
+      const result = await this.perform(this.profile(), 'status', { username, parameters: active.parameters }, networkScope);
       if (networkScope && !this.network.usable(networkScope)) return this.snapshot();
       if (candidateOnly) { if (result.portalUrl) this.network.markCandidate(networkScope); return this.snapshot(); }
-      if (networkScope && !silent && result.online) await this.network.confirmOnline(networkScope, result.portalUrl);
+      if (foregroundCheck && networkScope?.record) {
+        try { await this.network.sourceRoute(networkScope, networkScope.record.portal); }
+        catch {
+          if (this.network.usable(networkScope)) {
+            this.network.invalidate();
+            this.resetNetworkConnection();
+            this.foregroundWaiting = foregroundCheck;
+            this.publish();
+          }
+          return this.snapshot();
+        }
+      }
+      if (networkScope && !silent && result.online) {
+        await this.network.confirmOnline(networkScope, result.portalUrl);
+        const proof = this.network.proof;
+        if (networkScope.record && proof?.scope === networkScope && proof.portal === networkScope.record.portal) this.blockedPortalRecords.delete(networkScope.record.id);
+      }
       if (networkScope && !this.network.usable(networkScope)) return this.snapshot();
       this.connection = { status: result.online ? 'connected' : 'idle', message: result.message, ip: result.ip, portalUrl: result.portalUrl, checkedAt: new Date().toISOString(), ...(result.online && previous.since ? { since: previous.since } : {}) };
-      if (!result.online) this.session = null;
-      else if (!this.session) this.session = { profileId: this.settings.profileId, username: this.settings.username, parameters: this.settings.parameters };
+      if (!result.online) { this.session = null; onOffline?.(); }
+      else if (!this.session && !observeOnly) this.session = { profileId: active.profileId, username: active.username, parameters: active.parameters };
       if (result.online && (!networkScope || networkScope.record || !silent)) this.armMonitoring();
       if (!silent || previous.status !== this.connection.status) this.log(result.online ? 'success' : 'info', result.online ? '状态查询：当前已通过校园网认证。' : '状态查询：当前尚未认证。', false);
     } catch (error) {
       if (networkScope && !this.network.usable(networkScope)) return this.snapshot();
       this.lastStatusError = error.code || 'REQUEST_FAILED';
       if (candidateOnly) return this.snapshot();
-      const message = networkScope?.record && ['NETWORK_PORTAL_CHANGED', 'PORTAL_REDIRECT'].includes(this.lastStatusError)
-        ? '校园网认证门户可能已变化，请手动检查后重新记住。'
-        : this.networkError(error);
-      this.connection = { status: 'error', message, checkedAt: previous.checkedAt };
+      const changed = networkScope?.record && this.lastStatusError === 'NETWORK_PORTAL_CHANGED';
+      if (changed) this.blockPortal(networkScope);
+      const message = changed ? '校园网认证门户已变化，请手动检查后重新记住。' : this.networkError(error);
+      this.connection = { status: 'error', message, checkedAt: previous.checkedAt, ...(networkScope?.record ? { awaitingConfirmation: true } : {}) };
       if (!silent || previous.status !== 'error' || previous.message !== this.connection.message) this.log('warning', this.connection.message, false, this.errorDetails(error));
     }
     finally {
@@ -602,17 +824,75 @@ class CampusService extends EventEmitter {
     if (this.disposed || !this.settings.profileId || !this.settings.autoReconnect || this.reconnectPaused || this.busy || this.now() - this.lastStatusCheck < 5000) return this.snapshot();
     return this.network ? this.runNetworkCheck() : this.checkStatus({ silent: true });
   }
+  async refreshForegroundStatus(isForeground = () => true) {
+    if (!isForeground() || this.disposed || !this.settings.profileId) return this.snapshot();
+    if (!this.network) return this.refreshStatus();
+    if (this.busy || this.networkRunning) {
+      this.foregroundPending = isForeground;
+      return this.snapshot();
+    }
+
+    const profile = this.profile();
+    const preferences = this.networkPreferences;
+    this.foregroundWaiting = null;
+    this.networkRunning = true;
+    try {
+      const scope = await this.network.open(profile, this.currentAccount().parameters, preferences, { trustedOnly: true, budget: 2200 });
+      if (!isForeground() || this.disposed || this.busy || profile.id !== this.settings.profileId || preferences !== this.networkPreferences) return this.snapshot();
+      if (!scope?.record || !this.network.usable(scope)) {
+        if (preferences.records.some(record => record.profileId === profile.id)) this.foregroundWaiting = isForeground;
+        if (this.network.current?.record?.profileId === profile.id && this.connection.status === 'connected') {
+          this.network.invalidate();
+          this.cancelMonitorTimer();
+          this.resetNetworkConnection();
+          return this.publish();
+        }
+        return this.snapshot();
+      }
+      if (this.portalChanged(scope)) return this.snapshot();
+      const last = this.lastStatusScope;
+      if (last?.signal === scope.signal && sameNetworkAdapter(last.adapter, scope.adapter) &&
+          last.record?.id === scope.record.id && this.now() - this.lastStatusCheck < 5000) return this.snapshot();
+
+      if (this.connection.status !== 'connected') this.recoveryPhase = 'checking';
+      await this.checkStatus({ silent: true, networkScope: scope, observeOnly: true, foregroundCheck: isForeground });
+    } finally { this.finishNetworkCheck(); }
+    return this.snapshot();
+  }
+  finishNetworkCheck() {
+    const hadRecovery = this.recoveryPhase !== null;
+    this.recoveryPhase = null;
+    this.networkRunning = false;
+    this.scheduleMonitor();
+    this.resumeNetworkCheck();
+    if (hadRecovery) this.publish();
+  }
+  resetNetworkConnection() {
+    const restoring = this.connection.status === 'connected' || this.connection.awaitingConfirmation || this.monitoring() || this.recoveryPhase;
+    this.session = null;
+    this.connection = IDLE(Boolean(this.settings.profileId));
+    if (!restoring || !this.networkPreferences.records.some(record => record.profileId === this.settings.profileId) ||
+        this.network.onUnrememberedNetwork(this.settings.profileId, this.networkPreferences)) return;
+    this.connection.awaitingConfirmation = true;
+    this.connection.message = '校园网链路已变化，等待确认认证状态。';
+    if (!this.reconnectPaused && (this.settings.autoReconnect || this.settings.autoConnect)) this.recoveryPhase = 'checking';
+  }
   async onNetworkChanged({ routeOnly = false } = {}) {
     if (this.network) {
       if (!routeOnly) {
         if (!this.network.observationChanged(this.networkPreferences.mode)) return this.snapshot();
         this.network.invalidate();
         this.cancelMonitorTimer();
-        this.session = null;
-        this.connection = IDLE(Boolean(this.settings.profileId));
+        this.resetNetworkConnection();
         this.publish();
       }
-      return this.runNetworkCheck({ recovery: true, routeOnly });
+      const snapshot = await this.runNetworkCheck({ recovery: true, routeOnly });
+      const waiting = this.foregroundWaiting;
+      if (waiting && !this.networkRunning) {
+        this.foregroundWaiting = null;
+        return this.refreshForegroundStatus(waiting);
+      }
+      return snapshot;
     }
     // Called by the interface watcher when the active network changed, for
     // example because campus Wi-Fi was just joined. Unlike a focus refresh
@@ -624,10 +904,18 @@ class CampusService extends EventEmitter {
     return this.checkStatus({ silent: true });
   }
   resumeNetworkCheck() {
-    if (!this.networkPending || this.busy || this.networkRunning || this.disposed) return;
-    const routeOnly = this.networkPending === 'route';
-    this.networkPending = null;
-    queueMicrotask(() => { void this.runNetworkCheck({ recovery: true, routeOnly }).catch(() => {}); });
+    if (this.busy || this.networkRunning || this.disposed) return;
+    if (this.networkPending) {
+      const routeOnly = this.networkPending === 'route';
+      this.networkPending = null;
+      queueMicrotask(() => {
+        void this.runNetworkCheck({ recovery: true, routeOnly }).catch(() => {}).finally(() => this.resumeNetworkCheck());
+      });
+    } else if (this.foregroundPending) {
+      const pending = this.foregroundPending;
+      this.foregroundPending = null;
+      queueMicrotask(() => { void this.refreshForegroundStatus(pending).catch(() => {}); });
+    }
   }
 
   async runNetworkCheck({ recovery = false, routeOnly = false } = {}) {
@@ -638,7 +926,7 @@ class CampusService extends EventEmitter {
     }
     const generation = this.monitorGeneration;
     const profile = this.profile();
-    const parameters = this.settings.parameters;
+    const parameters = this.currentAccount().parameters;
     const canContinue = () => !this.disposed && !this.reconnectPaused && generation === this.monitorGeneration && profile.id === this.settings.profileId;
     const previous = this.network.current;
     this.networkRunning = true;
@@ -646,13 +934,12 @@ class CampusService extends EventEmitter {
       let scope = await this.network.open(profile, parameters, this.networkPreferences, { budget: recovery ? 2200 : 0 });
       if (!canContinue() || this.busy) return this.snapshot();
       if (routeOnly) {
-        const sameRoute = previous && scope && previous.adapter.networkId === scope.adapter.networkId &&
-          previous.adapter.index === scope.adapter.index && previous.record?.id === scope.record?.id;
-        if (sameRoute || (!previous && !scope)) return this.snapshot();
-        if (previous) {
+        const sameRoute = previous && scope && sameNetworkAdapter(previous.adapter, scope.adapter) && previous.record?.id === scope.record?.id;
+        if (sameRoute && (!this.networkStartup || this.portalChanged(scope))) return this.snapshot();
+        if (!previous && !scope) return this.snapshot();
+        if (previous && !sameRoute) {
           this.network.invalidate();
-          this.session = null;
-          this.connection = IDLE(Boolean(this.settings.profileId));
+          this.resetNetworkConnection();
           scope = await this.network.open(profile, parameters, this.networkPreferences, { budget: 2200 });
           if (!canContinue() || this.busy) return this.snapshot();
         }
@@ -660,36 +947,43 @@ class CampusService extends EventEmitter {
       this.network.current = scope;
       if (!scope?.record) {
         this.cancelMonitorTimer();
-        if (!scope || !this.network.canProbe(scope)) return this.publish();
+        if (!scope) return this.publish();
+        if (this.connection.awaitingConfirmation) this.connection = IDLE(true);
+        if (!this.network.canProbe(scope)) return this.publish();
         return await this.checkStatus({ silent: true, networkScope: scope, candidateOnly: scope.adapter.type === 'wireless' });
       }
-      if (!recovery && !this.networkStartup && !this.monitoring()) return this.publish();
-      const startupLogin = this.networkStartup && this.settings.autoConnect && this.settings.rememberPassword && Boolean(this.credential && this.decryptPassword());
-      this.networkStartup = false;
-      const shouldReconnect = () => this.monitoring() || (startupLogin && this.settings.autoConnect);
-      await this.checkStatus({ silent: true, networkScope: scope });
+      if (this.portalChanged(scope) || (!recovery && !this.networkStartup && !this.monitoring())) return this.publish();
+      const starting = this.networkStartup;
+      const startup = starting && this.startupCredentials();
+      if (this.connection.status !== 'connected') this.recoveryPhase = 'checking';
+      const verify = networkScope => this.checkStatus({
+        silent: true, networkScope,
+        onOffline: () => {
+          const credentials = startup ? this.startupCredentials() : this.monitoring() && this.reconnectCredentials();
+          this.recoveryPhase = credentials ? 'reconnecting' : null;
+        },
+      });
+      await verify(scope);
       for (const delay of recovery ? [1000, 3000] : []) {
-        if (!canContinue() || !this.network.usable(scope) || !['TIMEOUT', 'NETWORK_ERROR'].includes(this.lastStatusError)) break;
+        if (!canContinue() || !this.network.usable(scope) || !transientStatusErrors.has(this.lastStatusError)) break;
         try { await this.networkWait(delay, undefined, { signal: scope.signal }); } catch { break; }
         if (!canContinue() || this.busy || !this.network.usable(scope)) break;
         const retry = await this.network.open(profile, parameters, this.networkPreferences, { trustedOnly: true, budget: 2200 });
         if (!this.network.usable(retry) || !canContinue() || this.busy || retry.record.id !== scope.record.id) break;
         scope = retry;
-        await this.checkStatus({ silent: true, networkScope: scope });
+        await verify(scope);
       }
-      if (!canContinue() || this.busy || !this.network.usable(scope) || this.connection.status !== 'idle' || !shouldReconnect()) return this.snapshot();
-      const credentials = this.reconnectCredentials();
+      if (!canContinue() || this.busy || !this.network.usable(scope) || this.portalChanged(scope)) return this.snapshot();
+      if (this.connection.status === 'connected' || (starting && !startup)) this.networkStartup = false;
+      if (this.connection.status !== 'idle' || (!startup && !this.monitoring())) return this.snapshot();
+      const credentials = startup ? this.startupCredentials() : this.reconnectCredentials();
       if (!credentials) {
         if (!this.reconnectWarning) this.log('warning', '校园网已断开，当前没有可用密码，请手动连接。', false);
         this.reconnectWarning = true;
         return this.publish();
       }
-      return await this.connect(credentials, { automatic: true, networkScope: { ...scope, request: this.network.requester(scope, profile, 0) } });
-    } finally {
-      this.networkRunning = false;
-      this.scheduleMonitor();
-      this.resumeNetworkCheck();
-    }
+      return await this.connect(credentials, { automatic: true, account: !startup && Boolean(this.selectedAccount), networkScope: { ...scope, request: this.network.requester(scope, profile, 0) } });
+    } finally { this.finishNetworkCheck(); }
   }
 
   setNetworkMode(mode) {
@@ -711,6 +1005,7 @@ class CampusService extends EventEmitter {
     this.assertIdle();
     const { record, records } = this.network.remember(this.settings.profileId, this.networkPreferences.records);
     this.commit({ networkPreferences: { ...this.networkPreferences, records } });
+    this.blockedPortalRecords.delete(record.id);
     this.network.current = { ...this.network.proof.scope, record, manual: false };
     this.armMonitoring();
     return this.publish();
@@ -721,6 +1016,7 @@ class CampusService extends EventEmitter {
     if (!this.network || typeof id !== 'string' || !this.networkPreferences.records.some(record => record.id === id)) throw new Error('找不到该校园网记录。');
     const records = this.networkPreferences.records.filter(record => record.id !== id);
     this.commit({ networkPreferences: { ...this.networkPreferences, records } });
+    this.blockedPortalRecords.delete(id);
     if (this.network.current?.record?.id === id) {
       this.network.canProbe(this.network.current);
       this.network.invalidate();
@@ -736,6 +1032,7 @@ class CampusService extends EventEmitter {
     if (paused === this.reconnectPaused) return this.snapshot();
     this.reconnectPaused = paused;
     if (paused) {
+      this.recoveryPhase = null;
       this.network?.invalidate();
       const wasArmed = this.monitorArmed;
       this.stopMonitoring();
@@ -763,7 +1060,7 @@ class CampusService extends EventEmitter {
     const selected = this.settings.profileId === id;
     this.commit({ profiles: this.externalProfiles.filter(p => p.id !== id),
       networkPreferences: { ...this.networkPreferences, records: this.networkPreferences.records.filter(record => record.profileId !== id) }, ...(selected ? { settings: { ...this.settings, profileId: defaultProfile.id, parameters: profileParameters(defaultProfile), rememberPassword: false, autoConnect: false }, credential: null, memoryCredential: null } : {}) });
-    if (selected) { this.stopMonitoring(); this.reconnectContext = null; this.credentialMessage = ''; this.credentialPendingSave = false; this.connection = IDLE(); }
+    if (selected) { this.selectedAccount = null; this.stopMonitoring(); this.reconnectContext = null; this.credentialMessage = ''; this.credentialPendingSave = false; this.connection = IDLE(); }
     this.log('info', '外部连接方案已移除。'); return this.snapshot();
   }
   clearCredentials() {
@@ -771,8 +1068,9 @@ class CampusService extends EventEmitter {
     this.commit({ credential: null, memoryCredential: null, settings: { ...this.settings, rememberPassword: false, autoConnect: false } });
     this.credentialMessage = '';
     this.credentialPendingSave = false;
-    if (this.session) delete this.session.password;
-    this.reconnectContext = null;
+    if (this.selectedAccount?.username === this.settings.username) this.selectedAccount = null;
+    if (this.session?.username === this.settings.username) delete this.session.password;
+    if (this.reconnectContext?.username === this.settings.username) this.reconnectContext = null;
     this.reconnectWarning = false;
     this.log('info', '已清除保存的密码，并关闭自动连接。'); return this.snapshot();
   }
@@ -795,7 +1093,7 @@ class CampusService extends EventEmitter {
     return this.connect({});
   }
   async autoConnectIfEnabled() {
-    if (!this.settings.profileId || !this.settings.autoConnect || !this.settings.rememberPassword || !this.credential) return this.snapshot();
+    if (this.selectedAccount || !this.settings.profileId || !this.settings.autoConnect || !this.settings.rememberPassword || !this.credential) return this.snapshot();
     return this.initialize();
   }
 }

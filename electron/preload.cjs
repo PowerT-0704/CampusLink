@@ -5,6 +5,7 @@ const invoke = method => (...args) => ipcRenderer.invoke(`campus:${method}`, ...
 contextBridge.exposeInMainWorld('campus', Object.freeze({
   getSnapshot: invoke('getSnapshot'),
   getPortalOverview: invoke('getPortalOverview'),
+  showDeviceManager: invoke('showDeviceManager'),
   getUpdateState: invoke('getUpdateState'),
   checkForUpdates: invoke('checkForUpdates'),
   openRelease: invoke('openRelease'),
@@ -16,6 +17,9 @@ contextBridge.exposeInMainWorld('campus', Object.freeze({
   completeOnboarding: invoke('completeOnboarding'),
   retryCredentials: invoke('retryCredentials'),
   connect: invoke('connect'),
+  connectAccount: invoke('connectAccount'),
+  setStartupAccount: invoke('setStartupAccount'),
+  retryAccountSave: invoke('retryAccountSave'),
   disconnect: invoke('disconnect'),
   checkStatus: invoke('checkStatus'),
   setNetworkMode: invoke('setNetworkMode'),
@@ -29,6 +33,7 @@ contextBridge.exposeInMainWorld('campus', Object.freeze({
   openPortal: invoke('openPortal'),
   openUrl: invoke('openUrl'),
   clearCredentials: invoke('clearCredentials'),
+  enterEfficiencyMode: invoke('enterEfficiencyMode'),
   windowAction: invoke('windowAction'),
   setWindowReleaseBlocked: blocked => ipcRenderer.send('campus:setWindowReleaseBlocked', blocked),
   onSnapshot(callback) {

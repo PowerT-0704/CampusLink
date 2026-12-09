@@ -145,6 +145,7 @@ async function sangforOperation(profile, operation, context = {}, requester = po
   let current;
   try { current = await status(); }
   catch (error) { if (operation !== 'login' || !['INVALID_RESPONSE', 'UNKNOWN_RESPONSE'].includes(error.code)) throw error; }
+  if (operation === 'login' && current?.online && context.requireNewLogin) return { ...result(current), alreadyOnline: true };
   if (operation === 'login' && current?.online || operation === 'logout' && current && !current.online) return result(current);
 
   if (operation === 'login') {

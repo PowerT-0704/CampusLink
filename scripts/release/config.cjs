@@ -19,7 +19,7 @@ function assertVersions(packageJson, lock, version) {
 function releaseTargets(version) {
   if (!STABLE_VERSION.test(version)) throw new Error('Unsupported release version.');
   const windows = { runner: 'windows-latest', platform: 'win', arch: 'x64' };
-  if (version === '1.5.2') return [windows];
+  if (['1.5.2', '1.5.3'].includes(version)) return [windows];
   return [
     windows,
     { runner: 'macos-15-intel', platform: 'mac', arch: 'x64' },

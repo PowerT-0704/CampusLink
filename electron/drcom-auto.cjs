@@ -212,7 +212,7 @@ async function drcomAutoOperation(profile, operation, context = {}, requester = 
     if (operation === 'login') {
       if (typeof context.username !== 'string' || !context.username || typeof context.password !== 'string' || !context.password) throw new CampusError('请填写校园网账号和密码。', 'INVALID_PARAMETERS');
       initial = await status();
-      if (initial.online) return finish(initial);
+      if (initial.online) return finish(context.requireNewLogin ? { ...initial, alreadyOnline: true } : initial);
       const operator = operatorValue(detected, context.parameters?.operator || 'auto', context.username);
       let username = context.username;
       if (detected.operatorMode === 'suffix' && operator) {

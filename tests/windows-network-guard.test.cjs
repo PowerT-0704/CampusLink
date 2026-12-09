@@ -20,7 +20,7 @@ const recordId = '10000000-0000-4000-8000-000000000010';
 const profile = { id: defaults().profileId, homepage: portal };
 const record = { id: recordId, networkId: campus.networkId, type: campus.type, profileId: profile.id, label: campus.label, portal };
 
-function fixture(t, { stored = true, startup = true } = {}) {
+function fixture(t, { stored = true, startup = true, decrypt = value => value.toString() } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'campuslink-guard-'));
   const file = path.join(directory, 'settings.json');
   fs.writeFileSync(file, JSON.stringify({
@@ -40,7 +40,7 @@ function fixture(t, { stored = true, startup = true } = {}) {
   const create = (network = current, platform = process.platform) => {
     const service = new CampusService({
       directory, network, platform,
-      safeStorage: { isEncryptionAvailable: () => true, decryptString: value => value.toString() },
+      safeStorage: { isEncryptionAvailable: () => true, encryptString: value => Buffer.from(value), decryptString: decrypt },
       setTimer: callback => { const timer = { callback }; timers.add(timer); return timer; },
       clearTimer: timer => timers.delete(timer),
       networkWait: async milliseconds => { delays.push(milliseconds); },
@@ -63,7 +63,10 @@ test('first-run preferences can be saved without credentials and restore on rest
   const service = f.create();
   assert.throws(() => service.completeOnboarding({ skip: true, networkMode: 'invalid', reconnectIntervalSeconds: 3 }), /接入模式/);
   assert.throws(() => service.completeOnboarding({ skip: true, networkMode: 'wireless', reconnectIntervalSeconds: 2 }), /检测间隔/);
-  const saved = service.completeOnboarding({ skip: true, networkMode: 'wireless', reconnectIntervalSeconds: 3 });
+  assert.throws(() => service.completeOnboarding({ skip: true, appearance: 'invalid' }), /界面外观/);
+  assert.equal(service.settings.appearance, 'liquid');
+  const saved = service.completeOnboarding({ skip: true, networkMode: 'wireless', reconnectIntervalSeconds: 3, appearance: 'classic' });
+  assert.equal(saved.settings.appearance, 'classic');
   assert.equal(saved.network.mode, 'wireless');
   assert.equal(saved.settings.reconnectIntervalSeconds, 3);
   assert.equal(saved.app.firstRun, false);
@@ -71,6 +74,140 @@ test('first-run preferences can be saved without credentials and restore on rest
   const restored = f.create();
   assert.equal(restored.snapshot().network.mode, 'wireless');
   assert.equal(restored.settings.reconnectIntervalSeconds, 3);
+  assert.equal(restored.settings.appearance, 'classic');
+});
+
+test('foreground rechecks a remembered network after DHCP without resuming a paused guard', async t => {
+  const f = fixture(t);
+  const service = f.create();
+  f.setOnline(true);
+  await service.initialize();
+  service.setGuardPaused(true);
+  f.driver.rows = [];
+  await service.onNetworkChanged();
+  assert.equal(service.snapshot().connection.awaitingConfirmation, true);
+
+  const before = f.calls.length;
+  await service.refreshForegroundStatus();
+  assert.equal(f.calls.length, before, 'There is no portal request before the IPv4 route exists');
+  f.driver.rows = [campus];
+  await service.onNetworkChanged();
+  const restored = service.snapshot();
+  assert.equal(restored.connection.status, 'connected');
+  assert.equal(restored.connection.reconnectPaused, true);
+  assert.equal(restored.connection.monitoring, false);
+  assert.equal(restored.sessionUsername, undefined);
+  await Promise.all([service.refreshForegroundStatus(), service.refreshForegroundStatus()]);
+  assert.deepEqual(f.calls.slice(before).map(call => call.action), ['status']);
+  assert.equal(f.timers.size, 0);
+});
+
+test('foreground discards a late campus result and never queries the hotspot', async t => {
+  const f = fixture(t);
+  const service = f.create();
+  f.setOnline(true);
+  await service.initialize();
+  service.setGuardPaused(true);
+  let entered, release;
+  const started = new Promise(resolve => { entered = resolve; });
+  const held = new Promise(resolve => { release = resolve; });
+  const operation = service.operation;
+  service.operation = async (...args) => { entered(); await held; return operation(...args); };
+  const verification = service.refreshForegroundStatus();
+  await started;
+  // A second focus event is coalesced; the first read cannot affect the new route.
+  await service.refreshForegroundStatus();
+  f.driver.wireConnected = false;
+  f.driver.rows = [hotspot];
+  await service.onNetworkChanged();
+  release();
+  await verification;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.notEqual(service.snapshot().connection.status, 'connected');
+  assert.equal(service.snapshot().connection.awaitingConfirmation, undefined);
+  assert.equal(service.snapshot().connection.recoveryPhase, undefined);
+  assert.equal(f.calls.filter(call => call.action === 'status').length, 2);
+  assert.equal(f.calls.filter(call => call.action === 'login').length, 0);
+});
+
+test('foreground drops a result if the portal route changes while the interface stays up', async t => {
+  const f = fixture(t);
+  const service = f.create();
+  service.setGuardPaused(true);
+  f.driver.rows = [campus, hotspot];
+  service.operation = async () => {
+    f.driver.route = async () => hotspot;
+    await service.onNetworkChanged({ routeOnly: true });
+    return { online: true, portalUrl: portal, message: '已失效的路由响应' };
+  };
+  const result = await service.refreshForegroundStatus();
+  assert.notEqual(result.connection.status, 'connected');
+  assert.equal(result.connection.reconnectPaused, true);
+});
+
+test('confirmed outage stays in recovery presentation until the guard finishes its login', async t => {
+  const f = fixture(t);
+  const service = f.create();
+  f.setOnline(true);
+  await service.initialize();
+  const snapshots = [];
+  service.on('snapshot', snapshot => snapshots.push(snapshot.connection));
+  f.setOnline(false);
+  await service.runNetworkCheck();
+  assert.ok(snapshots.some(value => value.status === 'idle' && value.recoveryPhase === 'reconnecting'));
+  assert.equal(snapshots.some(value => value.status === 'idle' && !value.recoveryPhase), false);
+  assert.equal(service.snapshot().connection.status, 'connected');
+  assert.equal(service.snapshot().connection.recoveryPhase, undefined);
+  assert.deepEqual(f.calls.map(call => call.action), ['status', 'status', 'login']);
+});
+
+test('current account reuses an already online portal without saving or resuming the guard', async t => {
+  const f = fixture(t);
+  const service = f.create();
+  service.setGuardPaused(true);
+  const originalSettings = fs.readFileSync(service.file, 'utf8');
+  service.operation = async (_profile, operation, context) => {
+    assert.equal(operation, 'login');
+    assert.equal(context.requireNewLogin, true);
+    return { online: true, alreadyOnline: true, portalUrl: portal, message: '模拟门户已认证' };
+  };
+  const known = await service.connectAccount({ profileId: profile.id, username: 'fixture', acceptExisting: true });
+  assert.equal(known.connection.status, 'connected');
+  assert.equal(known.connection.reconnectPaused, true);
+  assert.equal(known.sessionUsername, undefined);
+  assert.doesNotMatch(known.connection.message, /切换账号/);
+  assert.equal(fs.readFileSync(service.file, 'utf8'), originalSettings);
+});
+
+test('current account checks for an online portal even when the saved password cannot be read', async t => {
+  const f = fixture(t, { decrypt: () => { throw new Error('mock storage failure'); } });
+  const service = f.create();
+  assert.equal(service.snapshot().hasPassword, false);
+  service.setGuardPaused(true);
+  f.setOnline(true);
+  const result = await service.connectAccount({ profileId: profile.id, username: 'fixture', acceptExisting: true });
+  assert.equal(result.connection.status, 'connected');
+  assert.equal(result.connection.reconnectPaused, true);
+  assert.equal(result.sessionUsername, undefined);
+  assert.deepEqual(f.calls.map(call => call.action), ['status']);
+});
+
+test('enabling efficiency commits both window preferences together', t => {
+  const f = fixture(t);
+  const service = f.create();
+  service.saveSettings({ minimizeToTray: false });
+  const persist = service.persist;
+  service.persist = () => { throw new Error('模拟保存失败'); };
+  assert.throws(() => service.enableEfficiencyMode(), /模拟保存失败/);
+  assert.equal(service.settings.efficiencyMode, false);
+  assert.equal(service.settings.minimizeToTray, false);
+  service.persist = persist;
+  const saved = service.enableEfficiencyMode().settings;
+  assert.equal(saved.efficiencyMode, true);
+  assert.equal(saved.minimizeToTray, true);
+  const restored = f.create().settings;
+  assert.equal(restored.efficiencyMode, true);
+  assert.equal(restored.minimizeToTray, true);
 });
 
 test('CDUTYB overview is requested on demand once per session and ignores results after switching networks', async t => {
@@ -80,6 +217,7 @@ test('CDUTYB overview is requested on demand once per session and ignores result
   let release;
   let started;
   let waitOnSummary = false;
+  let deviceCount = '3';
   f.current.request = async (url, options) => {
     assert.equal(options.captureDiagnostics, false);
     requests.push({ path: url.pathname, method: options.method });
@@ -93,7 +231,7 @@ test('CDUTYB overview is requested on demand once per session and ignores result
     if (waitOnSummary) await new Promise(resolve => { release = resolve; started(); });
     return JSON.stringify({
       result: 'SUCCESS', userName: '测试同学',
-      ballInfo: JSON.stringify([{ displayName: '在线设备', value: '3', url: 'http://example.invalid/?password=private' }]),
+      ballInfo: JSON.stringify([{ id: 'onlinedevice', type: 'deviceNum', displayName: 'Online devices', value: deviceCount, url: 'http://example.invalid/?password=private' }]),
       password: 'synthetic-credential',
     });
   };
@@ -102,11 +240,15 @@ test('CDUTYB overview is requested on demand once per session and ignores result
   assert.equal(requests.length, 0);
   const { portalSessionId } = service.snapshot();
   assert.ok(portalSessionId);
-  const expected = { status: 'ready', name: '测试同学', deviceCount: 3 };
+  const expected = { status: 'ready', name: '测试同学', deviceCount: 3, localAddress: campus.addresses[0] };
   assert.deepEqual(await Promise.all([service.getPortalOverview(portalSessionId, false), service.getPortalOverview(portalSessionId, false)]), [expected, expected]);
   assert.deepEqual(await service.getPortalOverview(portalSessionId, false), expected);
   assert.equal(requests.filter(call => call.method === 'POST').length, 1);
   assert.doesNotMatch(JSON.stringify(service.snapshot()), /测试同学|synthetic-session|synthetic-credential/);
+  deviceCount = '暂无法读取';
+  assert.deepEqual(await service.getPortalOverview(portalSessionId, true), { ...expected, deviceCount: null });
+  deviceCount = '0';
+  assert.deepEqual(await service.getPortalOverview(portalSessionId, true), { ...expected, deviceCount: 0 });
 
   waitOnSummary = true;
   const pending = new Promise(resolve => { started = resolve; });
@@ -172,6 +314,102 @@ test('a trusted wire performs two bounded reads after timeouts and just one logi
   assert.deepEqual(f.calls.map(call => call.action), ['status', 'status', 'status', 'login']);
   assert.equal(service.snapshot().connection.status, 'connected');
   assert.equal(f.timers.size, 1);
+});
+
+test('startup continues after temporary portal redirects on the same route', async t => {
+  const f = fixture(t);
+  const service = f.create();
+  service.saveSettings({ autoReconnect: false });
+  const operation = service.operation;
+  let unavailable = 3;
+  service.operation = async (profile, action, context) => {
+    if (action === 'status' && unavailable > 0) {
+      unavailable--;
+      throw new CampusError('temporary redirect', 'PORTAL_REDIRECT');
+    }
+    return operation(profile, action, context);
+  };
+  await service.initialize();
+  assert.deepEqual(f.delays, [1000, 3000]);
+  assert.equal(service.networkStartup, true);
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.timers.size, 1);
+  await service.onNetworkChanged({ routeOnly: true });
+  assert.deepEqual(f.calls.map(call => call.action), ['status', 'login']);
+  assert.equal(service.networkStartup, false);
+  await service.onNetworkChanged({ routeOnly: true });
+  assert.equal(f.calls.filter(call => call.action === 'login').length, 1);
+});
+
+test('a changed portal requires manual confirmation even after a readiness event', async t => {
+  const f = fixture(t);
+  const service = f.create();
+  const operation = service.operation;
+  service.operation = async () => { throw new CampusError('destination changed', 'NETWORK_PORTAL_CHANGED'); };
+  await service.initialize();
+  assert.match(service.snapshot().connection.message, /重新记住/);
+  assert.deepEqual(f.delays, []);
+  assert.equal(f.timers.size, 0);
+  service.operation = operation;
+  await service.onNetworkChanged({ routeOnly: true });
+  assert.equal(f.calls.length, 0);
+  await service.checkStatus();
+  assert.equal(f.calls.filter(call => call.action === 'login').length, 0);
+});
+
+test('another account saves only after authentication and leaves the startup account assigned', async t => {
+  const f = fixture(t);
+  const service = f.create();
+  const operation = service.operation;
+  service.operation = async (profile, action, context) => {
+    if (action === 'login' && context.username === 'reject') throw new CampusError('invalid login', 'AUTH_REJECTED');
+    if (action === 'logout') f.setOnline(false);
+    return operation(profile, action, context);
+  };
+  const initial = fs.readFileSync(service.file, 'utf8');
+  const refused = await service.connectAccount({ profileId: profile.id, username: 'reject', password: 'reject-password', rememberPassword: true });
+  assert.equal(refused.connection.status, 'error');
+  assert.equal(fs.readFileSync(service.file, 'utf8'), initial);
+  const connected = await service.connectAccount({ profileId: profile.id, username: 'other', password: 'other-password', rememberPassword: true });
+  assert.equal(connected.sessionUsername, 'other');
+  assert.equal(connected.settings.username, 'fixture');
+  assert.equal(connected.settings.autoConnect, true);
+  assert.equal(connected.selectedAccount.credentialStatus.storage, 'encrypted');
+  assert.equal(JSON.stringify(connected).includes('other-password'), false);
+  const disk = JSON.parse(fs.readFileSync(service.file, 'utf8'));
+  assert.equal(disk.credential.username, 'fixture');
+  assert.equal(disk.savedAccounts[0].username, 'other');
+  assert.equal(JSON.stringify(disk).includes('other-password'), false);
+  await assert.rejects(service.connectAccount({ profileId: profile.id, username: 'fixture' }), /注销/);
+  const switched = await service.connectAccount({ profileId: profile.id, username: 'fixture', replace: true });
+  assert.equal(switched.sessionUsername, 'fixture');
+  assert.equal(f.calls.filter(call => call.action === 'logout').length, 1);
+  service.setStartupAccount('other');
+  assert.equal(service.snapshot().sessionUsername, 'fixture');
+  assert.equal(service.snapshot().settings.username, 'other');
+  const restored = f.create();
+  f.setOnline(false);
+  await restored.initialize();
+  assert.equal(f.calls.filter(call => call.action === 'login').at(-1).username, 'other');
+  assert.equal(restored.snapshot().savedAccounts.length, 2);
+});
+
+test('a failed credential write retains the old default and can be retried without another login', async t => {
+  const f = fixture(t);
+  const service = f.create();
+  const persist = service.persist;
+  service.persist = () => { throw new Error('simulated write failure'); };
+  const result = await service.connectAccount({ profileId: profile.id, username: 'temporary', password: 'temporary-password', rememberPassword: true });
+  assert.equal(result.connection.status, 'connected');
+  assert.equal(result.selectedAccount.credentialStatus.needsRetry, true);
+  assert.equal(result.settings.username, 'fixture');
+  assert.equal(result.savedAccounts.length, 1);
+  service.persist = persist;
+  const saved = service.retryAccountSave();
+  assert.equal(saved.selectedAccount.credentialStatus.storage, 'encrypted');
+  assert.equal(saved.selectedAccount.credentialStatus.needsRetry, false);
+  assert.equal(saved.settings.username, 'fixture');
+  assert.equal(f.calls.filter(call => call.action === 'login').length, 1);
 });
 
 test('an unavailable wire makes no requests until Windows reports it ready, even with the same IP', async t => {

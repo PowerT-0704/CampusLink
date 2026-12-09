@@ -24,6 +24,8 @@ const root = path.resolve(__dirname, '../..');
   for (const file of ['upstream-profiles.json', 'guard-interval.json']) fs.copyFileSync(path.join(root, 'electron', file), path.join(stage, 'electron', file));
   fs.mkdirSync(path.join(stage, 'assets'));
   fs.copyFileSync(path.join(root, 'assets/icon.svg'), path.join(stage, 'assets/icon.svg'));
+  fs.mkdirSync(path.join(stage, 'public'));
+  fs.copyFileSync(path.join(root, 'public/maintainer-w3f7.jpg'), path.join(stage, 'public/maintainer-w3f7.jpg'));
   const modulesLink = path.join(stage, 'node_modules');
   fs.symlinkSync(path.join(root, 'node_modules'), modulesLink, 'junction');
   const source = fs.readFileSync(path.join(root, 'index.html'), 'utf8').replace(/<meta[^>]+http-equiv="Content-Security-Policy"[^>]+>/i, '');
@@ -41,8 +43,9 @@ const root = path.resolve(__dirname, '../..');
     const snapshot = {
       settings: defaults(),
       hasPassword: false, credentialStatus: { storage: 'none', available: false, needsRetry: false, message: '' }, profiles: builtinProfiles.map(profile => publicProfile(profile, true)),
-      connection: { status: 'idle', message: '先连接校园 Wi-Fi 或网线，再进行认证。', monitoring: false, reconnectPaused: false },
-      logs: [], app: { version, platform: 'browser', packaged: false, windowGlass: false, firstRun: false, secureStorage: false },
+      portalSessionId: 1, sessionUsername: 'demo-153@campus',
+      connection: { status: 'connected', message: '当前设备已通过校园网认证', monitoring: true, reconnectPaused: false, portalUrl: 'http://192.0.2.1/', checkedAt: '2026-12-09T09:35:00+08:00' },
+      logs: [], app: { version, platform: 'win32', packaged: false, windowGlass: false, firstRun: false, secureStorage: false },
     };
     await context.addInitScript(value => {
       let state = value;
@@ -51,6 +54,8 @@ const root = path.resolve(__dirname, '../..');
       const offline = async () => { throw new Error('离线展示不执行认证或文件操作'); };
       window.campus = {
         getSnapshot: async () => structuredClone(state),
+        getPortalOverview: async () => ({ status: 'ready', deviceCount: 3, localAddress: '192.0.2.10' }),
+        setWindowReleaseBlocked: () => {},
         onSnapshot: fn => { listeners.add(fn); return () => listeners.delete(fn); },
         setAppearance: async appearance => { state.settings.appearance = appearance; return emit(); },
         getUpdateState: async () => ({ status: 'idle', currentVersion: state.app.version }), onUpdate: () => () => {},
@@ -65,8 +70,9 @@ const root = path.resolve(__dirname, '../..');
     page.on('console', message => { if (message.type() === 'error') console.error('Console:', message.text()); });
     page.on('response', response => { if (response.status() >= 400) console.error('HTTP:', response.status(), response.url()); });
     await page.goto(origin, { waitUntil: 'networkidle' });
-    await page.getByRole('button', { name: '连接方案', exact: false }).first().click();
-    await page.getByRole('heading', { name: '成都理工大学（宜宾校区）· 锐捷 ePortal' }).waitFor();
+    await page.getByRole('heading', { name: '已登录校园网', exact: true }).waitFor();
+    await page.getByRole('group', { name: '专版维护者' }).waitFor();
+    await page.locator('.portal-device-status').getByText('3 台', { exact: true }).waitFor();
     // A neutral wallpaper behind transparent material, only in this capture context.
     await page.addStyleTag({ content: ':root[data-appearance="liquid"] body { background: radial-gradient(ellipse at 0 15%, #c5d8cf, transparent 55%), linear-gradient(125deg, #e0e9e1, #becfc7); }' });
     await page.waitForTimeout(700);

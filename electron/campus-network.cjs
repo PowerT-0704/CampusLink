@@ -63,6 +63,12 @@ class CampusNetwork {
     return null;
   }
 
+  onUnrememberedNetwork(profileId, preferences) {
+    const medium = this.medium(preferences.mode);
+    const rows = this.observer.rows.filter(row => row.type === medium);
+    return rows.length > 0 && !preferences.records.some(record => record.profileId === profileId && rows.some(row => keyOf(row) === keyOf(record)));
+  }
+
   waitingState(mode) {
     if (!this.observer.ready || this.observer.wireConnected == null) return 'unavailable';
     if (this.observer.wireConnected) return mode === 'wireless' ? 'wireless-blocked' : 'wired-route';
@@ -131,7 +137,18 @@ class CampusNetwork {
     return null;
   }
 
-  requester(scope, profile, budget) {
+  async sourceRoute(scope, value) {
+    if (!this.usable(scope)) throw changed();
+    const destination = await this.addressFor(new URL(value));
+    if (!this.usable(scope) || !isIPv4(destination)) throw changed();
+    const route = await this.observer.route(destination);
+    if (!this.usable(scope)) throw changed();
+    if (!sameAdapter(route, scope.adapter)) throw this.waitError(scope.mode);
+    const localAddress = route.addresses.find(address => scope.adapter.addresses.includes(address));
+    if (!localAddress) throw changed();
+    return { destination, localAddress };
+  }
+  requester(scope, profile, budget, onSourceAddress) {
     const approved = !scope.manual && scope.record && new URL(scope.record.portal);
     const discovery = profile.portalDiscovery?.url;
     const deadline = budget ? performance.now() + budget : Infinity;
@@ -148,15 +165,10 @@ class CampusNetwork {
         throw new CampusError('认证门户已改变，请手动确认校园网。', 'NETWORK_PORTAL_CHANGED');
       }
 
-      const destination = await this.addressFor(url);
-      if (!this.usable(scope) || !isIPv4(destination)) throw changed();
-      const route = await this.observer.route(destination);
-      if (!this.usable(scope)) throw changed();
-      if (!sameAdapter(route, scope.adapter)) throw this.waitError(scope.mode);
-      const localAddress = route.addresses.find(address => scope.adapter.addresses.includes(address));
-      if (!localAddress) throw changed();
+      const { destination, localAddress } = await this.sourceRoute(scope, url);
       const remaining = Math.min(timeout || 10000, deadline - performance.now());
       if (remaining < 1) throw new CampusError('校园网状态检查超时。', 'TIMEOUT');
+      onSourceAddress?.(localAddress);
       const body = await this.request(url, { ...options, localAddress, destination, signal: scope.signal }, remaining);
       if (!this.usable(scope)) throw changed();
       return body;

@@ -1,5 +1,9 @@
 # 岚连 Campus Link 官网验收记录
 
+## v1.5.3
+
+Windows v1.5.3 的两套主题使用公开版渲染器和离线模拟会话重制。`node site/qa/check.cjs` 通过五种宽度、图片、键盘、外观切换、减少动态效果、禁用脚本及动效库失效检查，页面错误为 0。三个下载目标分别为 Windows v1.5.3、Intel Mac v1.5.0 和 Apple Silicon v1.5.0。
+
 ## v1.5.2
 
 本地官网展示 Windows v1.5.2，Intel Mac 与 Apple Silicon 下载入口标注 v1.5.0。两张客户端预览使用 v1.5.2 源码和离线测试数据生成。`node site/qa/check.cjs` 已通过五种窗口尺寸、资源、键盘、外观切换、禁用脚本、减少动态效果及动画库失效降级检查，页面错误为 0。

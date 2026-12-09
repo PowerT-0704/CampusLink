@@ -69,6 +69,11 @@ const http = require('node:http');
     const welcomeDialog = welcomePage.getByRole('dialog', { name: '欢迎使用 · 岚连' });
     await expect(welcomeDialog).toBeVisible();
     assert.equal((await welcomePage.evaluate(() => window.campus.getSnapshot())).app.firstRun, true);
+    const liquidOption = welcomeDialog.getByRole('radio', { name: '液态玻璃', exact: true });
+    await expect(liquidOption).toBeChecked();
+    await liquidOption.focus();
+    await liquidOption.press('ArrowRight');
+    await expect(welcomeDialog.getByRole('radio', { name: '经典', exact: true })).toBeChecked();
     await welcomeDialog.getByLabel('校园网账号', { exact: true }).fill('welcome-account');
     await welcomeDialog.getByLabel('登录密码', { exact: true }).fill('welcome-secret');
     await expect(welcomeDialog.getByRole('checkbox', { name: /记住密码/ })).not.toBeChecked();
@@ -78,6 +83,8 @@ const http = require('node:http');
     await welcomePage.getByRole('button', { name: '保存并开始', exact: true }).click();
     await expect(welcomeDialog).not.toBeVisible();
     const welcomeSaved = JSON.parse(fs.readFileSync(path.join(welcomeDirectory, 'settings.json'), 'utf8'));
+    await expect(welcomePage.locator('html')).toHaveAttribute('data-appearance', 'classic');
+    assert.equal(welcomeSaved.settings.appearance, 'classic');
     assert.equal(welcomeSaved.settings.username, 'welcome-account');
     assert.equal(welcomeSaved.settings.reconnectIntervalSeconds, 10);
     assert.equal(welcomeSaved.credential.password, undefined);
@@ -285,11 +292,105 @@ const http = require('node:http');
     await expect(responseDialog).toBeVisible();
     await page.getByRole('button', { name: '关闭响应详情' }).click();
     await page.getByRole('button', { name: '连接概览', exact: true }).click();
+    const overviewLayout = () => page.locator('.overview-grid').evaluate(grid => {
+      const session = grid.querySelector('.account-card').getBoundingClientRect();
+      const preferences = grid.querySelector('.quick-card').getBoundingClientRect();
+      const scheme = grid.querySelector('.overview-scheme').getBoundingClientRect();
+      const manage = grid.querySelector('.overview-scheme .text-button').getBoundingClientRect();
+      return {
+        edgeDelta: Math.max(Math.abs(session.top - preferences.top), Math.abs(session.bottom - scheme.bottom)),
+        rows: [...grid.querySelectorAll('.quick-setting')].map(row => row.getBoundingClientRect().height),
+        schemeHeight: scheme.height, manageInset: scheme.bottom - manage.bottom,
+        preferencesBelowSession: preferences.top >= session.bottom,
+        schemeBelowPreferences: scheme.top >= preferences.bottom,
+        hasHorizontalOverflow: document.documentElement.scrollWidth > innerWidth,
+      };
+    });
+    const setOverviewAppearance = async appearance => {
+      await page.evaluate(value => window.campus.setAppearance(value), appearance);
+      await expect(page.locator('html')).toHaveAttribute('data-appearance', appearance);
+    };
+    const author = page.getByRole('group', { name: '专版维护者' });
+    await expect(author).toHaveCount(0);
+    const baseline = { liquid: await overviewLayout() };
+    await setOverviewAppearance('classic');
+    baseline.classic = await overviewLayout();
+    await setOverviewAppearance('liquid');
+    await page.bringToFront();
+    await app.evaluate(({ app }, profileId) => {
+      // Supply an isolated device summary while the mock portal exercises login and logout over HTTP.
+      const { createRequire } = process.getBuiltinModule('module');
+      const { CampusService } = createRequire(app.getAppPath() + '/package.json')('./electron/service.cjs');
+      const service = CampusService.prototype;
+      const current = service.currentPortalOverview;
+      const get = service.getPortalOverview;
+      const id = 9001;
+      const pending = new Promise(resolve => { global.resolveSmokeOverview = resolve; });
+      service.currentPortalOverview = function () {
+        return this.settings.profileId === profileId && this.connection.status === 'connected' ? { id } : current.call(this);
+      };
+      service.getPortalOverview = function (sessionId, refresh) {
+        return sessionId === id ? pending : get.call(this, sessionId, refresh);
+      };
+      global.restoreSmokeOverview = () => {
+        service.currentPortalOverview = current;
+        service.getPortalOverview = get;
+        delete global.resolveSmokeOverview;
+        delete global.restoreSmokeOverview;
+      };
+    }, fixture.id);
     rejectLogin = false;
     await page.getByRole('button', { name: '连接校园网', exact: true }).click();
+    const deviceSummary = page.locator('.portal-device-status');
+    await expect(deviceSummary).toContainText('正在读取');
+    await expect.poll(async () => (await overviewLayout()).edgeDelta).toBeLessThanOrEqual(2);
+    await app.evaluate(() => global.resolveSmokeOverview({ status: 'ready', name: '测试用户', deviceCount: 4, localAddress: '192.0.2.11' }));
+    await expect(deviceSummary).toContainText('4 台');
+    await expect(page.locator('.session-details')).toContainText('192.0.2.11');
+    await expect(author).toContainText('W3F7');
+    await expect(author).toContainText('wus21165@gmail.com');
+    await expect.poll(() => author.locator('img').evaluate(image => image.naturalWidth > 0 && new URL(image.currentSrc).protocol === 'file:')).toBe(true);
+    await author.getByRole('button', { name: '复制维护者邮箱' }).click();
+    await expect(page.getByRole('alert')).toContainText('邮箱已复制');
+    assert.equal(await app.evaluate(() => global.__smokeClipboardWrite), 'wus21165@gmail.com');
+    await page.getByRole('button', { name: '关闭提示' }).click();
+    await app.evaluate(({ shell }) => {
+      const open = shell.openExternal;
+      shell.openExternal = async url => { global.smokeAuthorUrl = url; shell.openExternal = open; };
+    });
+    await author.getByRole('button', { name: '在 GitHub 查看 W3F7' }).click();
+    await expect.poll(() => app.evaluate(() => global.smokeAuthorUrl)).toBe('https://github.com/PowerT-0704');
+    for (const appearance of ['liquid', 'classic']) {
+      await setOverviewAppearance(appearance);
+      await expect(deviceSummary).toContainText('4 台');
+      await expect.poll(async () => (await overviewLayout()).edgeDelta).toBeLessThanOrEqual(2);
+      const layout = await overviewLayout();
+      assert.deepEqual(layout.rows, baseline[appearance].rows, '登录后连接偏好的行高保持一致');
+      assert.ok(layout.schemeHeight > baseline[appearance].schemeHeight, '会话卡撑高时由方案卡补足高度');
+      assert.ok(layout.manageInset <= 17, '管理入口在增高后的方案卡底部');
+    }
+    await page.locator('.overview-grid').screenshot({ path: path.join(root, 'artifacts/desktop-overview-aligned.png') });
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setMinimumSize(600, 720));
+    for (const width of [820, 610]) {
+      await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 850), width);
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThanOrEqual(width + 1);
+      await expect.poll(async () => (await overviewLayout()).preferencesBelowSession).toBe(true);
+      const layout = await overviewLayout();
+      assert.equal(layout.hasHorizontalOverflow, false, '窄窗口没有横向溢出');
+      const email = author.getByRole('button', { name: '复制维护者邮箱' });
+      assert.ok(await email.evaluate(element => element.getBoundingClientRect().right <= element.closest('.overview-scheme').getBoundingClientRect().right));
+      if (width < 650) assert.equal(layout.schemeBelowPreferences, true, '紧凑窗口的右侧卡片纵向排布');
+    }
+    await app.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0];
+      window.setMinimumSize(1000, 720);
+      window.setSize(1260, 850);
+      global.restoreSmokeOverview();
+    });
+    await setOverviewAppearance('liquid');
     await expect(page.getByRole('button', { name: '注销校园网', exact: true })).toBeVisible();
     await expect(page.locator('.session-details')).toContainText('当前账号');
-    await expect(page.locator('.session-details')).toContainText('local-smoke-account');
+    await expect(page.locator('.session-details')).toContainText('lo••••unt');
     assert.equal(online, true);
     assert.equal(new URLSearchParams(requests.find(item => item.path === '/api/login').body).get('password'), 'local-smoke-secret');
     const savedLogin = JSON.parse(fs.readFileSync(path.join(dataDirectory, 'settings.json'), 'utf8'));
@@ -314,6 +415,14 @@ const http = require('node:http');
     await page.getByRole('button', { name: '注销校园网', exact: true }).click();
     await expect(page.getByRole('button', { name: '连接校园网', exact: true })).toBeVisible();
     assert.equal(online, false);
+    await expect(author).toHaveCount(0);
+    for (const appearance of ['liquid', 'classic']) {
+      await setOverviewAppearance(appearance);
+      const layout = await overviewLayout();
+      assert.deepEqual(layout.rows, baseline[appearance].rows);
+      assert.ok(Math.abs(layout.schemeHeight - baseline[appearance].schemeHeight) <= 2, '注销后方案卡恢复到原高度');
+    }
+    await setOverviewAppearance('liquid');
     const paused = await page.evaluate(() => window.campus.getSnapshot());
     assert.equal(paused.connection.reconnectPaused, true);
     assert.equal(paused.connection.monitoring, false);
@@ -352,9 +461,22 @@ const http = require('node:http');
     await page.getByRole('switch', { name: '启动后自动连接', exact: true }).click();
     await expect(page.getByRole('switch', { name: '启动后自动连接', exact: true })).toBeChecked();
     await page.getByRole('button', { name: '连接概览', exact: true }).click();
-    await expect(page.getByLabel('校园网账号', { exact: true })).toHaveValue('managed-account');
-    await expect(page.getByLabel('登录密码', { exact: true })).toHaveValue('');
-    await expect(page.getByRole('checkbox', { name: '记住密码' })).toBeChecked();
+    const homeAccount = page.getByRole('article', { name: '校园网账号卡片' });
+    await expect(homeAccount).toBeVisible();
+    await expect(homeAccount).toContainText('ma••••unt');
+    await expect(page.getByLabel('登录密码', { exact: true })).toHaveCount(0);
+    await homeAccount.getByRole('button', { name: '完整显示校园网账号' }).click();
+    await expect(homeAccount).toContainText('managed-account');
+    await homeAccount.getByRole('button', { name: '完整显示校园网账号' }).click();
+    const switchAccount = page.getByRole('button', { name: '登录其他账号' });
+    await switchAccount.click();
+    const switchDialog = page.getByRole('dialog', { name: '登录其他账号' });
+    await expect(switchDialog).toContainText('开机账号');
+    await switchDialog.getByRole('button', { name: '添加账号' }).click();
+    await expect(switchDialog.getByLabel('校园网账号', { exact: true })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(switchDialog).not.toBeVisible();
+    await expect(switchAccount).toBeFocused();
     await page.getByRole('button', { name: '连接校园网', exact: true }).click();
     await expect(page.getByRole('heading', { name: '已登录校园网', exact: true })).toBeVisible();
     const managedConnected = await page.evaluate(() => window.campus.getSnapshot());
@@ -365,6 +487,19 @@ const http = require('node:http');
     const managedAfterConnect = JSON.parse(fs.readFileSync(path.join(dataDirectory, 'settings.json'), 'utf8'));
     assert.equal(managedAfterConnect.credential.encrypted, savedManaged.credential.encrypted);
     assert.equal(JSON.stringify(managedAfterConnect.settings).includes('managed-secret'), false);
+    await page.getByRole('button', { name: '登录其他账号' }).click();
+    await switchDialog.getByRole('button', { name: '添加账号' }).click();
+    await switchDialog.getByLabel('校园网账号', { exact: true }).fill('alternate-account');
+    await switchDialog.getByLabel('登录密码', { exact: true }).fill('alternate-secret');
+    await switchDialog.getByRole('button', { name: '登录此账号' }).click();
+    await expect(switchDialog).toContainText('先注销本机');
+    await switchDialog.getByRole('button', { name: '注销本机并登录' }).click();
+    await expect(switchDialog).not.toBeVisible();
+    const alternate = await page.evaluate(() => window.campus.getSnapshot());
+    assert.equal(alternate.sessionUsername, 'alternate-account');
+    assert.equal(alternate.settings.username, 'managed-account');
+    assert.equal(alternate.savedAccounts.find(item => item.username === 'alternate-account').encrypted, true);
+    assert.equal(alternate.settings.autoConnect, true);
     await page.getByRole('button', { name: '注销校园网', exact: true }).click();
     await expect(page.getByRole('button', { name: '连接校园网', exact: true })).toBeVisible();
     await page.getByRole('button', { name: '应用设置', exact: true }).click();
@@ -443,6 +578,93 @@ const http = require('node:http');
     assert.equal((await page.evaluate(() => window.campus.getSnapshot())).app.windowGlass, glassSupported);
     if (glassSupported) console.log('background color (liquid):', await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBackgroundColor()));
     await page.screenshot({ path: path.join(root, 'artifacts/liquid-settings.png') });
+    await page.getByRole('button', { name: '连接概览', exact: true }).click();
+    const schemeCard = page.getByRole('region', { name: '当前连接方案' });
+    await schemeCard.scrollIntoViewIfNeeded();
+    await expect(schemeCard.getByRole('button', { name: '管理连接方案', exact: true })).toBeVisible();
+    assert.ok((await schemeCard.boundingBox()).height < 160, '方案卡保持紧凑');
+    await page.bringToFront();
+    await expect(schemeCard).toHaveAttribute('data-play-border', '');
+    const outline = schemeCard.locator('.scheme-outline rect');
+    const readOutline = () => outline.evaluate(stroke => {
+      const style = getComputedStyle(stroke);
+      return { name: style.animationName, playState: style.animationPlayState, visibility: style.visibility };
+    });
+    for (const appearance of ['liquid', 'classic']) {
+      await setOverviewAppearance(appearance);
+      await schemeCard.scrollIntoViewIfNeeded();
+      await expect.poll(async () => (await readOutline()).playState).toBe('running');
+      const geometry = await outline.evaluate(stroke => {
+        const box = stroke.getBoundingClientRect();
+        const card = stroke.closest('.overview-scheme').getBoundingClientRect();
+        const { width, height } = stroke.getBBox();
+        const style = getComputedStyle(stroke);
+        const radius = parseFloat(style.rx);
+        const length = stroke.pathLength.baseVal;
+        const straightX = width - radius * 2;
+        const straightY = height - radius * 2;
+        const corner = (length - 2 * (straightX + straightY)) / 4;
+        let position = 0;
+        const distances = [straightX, corner, straightY, corner, straightX, corner, straightY, corner].map(segment => {
+          const midpoint = position + segment / 2;
+          position += segment;
+          return midpoint;
+        });
+        return {
+          length, measuredLength: stroke.getTotalLength(), radius, distances: [...distances, length - 8],
+          duration: parseFloat(style.animationDuration),
+          alignment: [box.left - card.left, box.top - card.top, card.right - box.right, card.bottom - box.bottom],
+        };
+      });
+      assert.equal(geometry.radius, 10.5);
+      assert.ok(Math.abs(geometry.length - geometry.measuredLength) <= .75, '每圈动画距离与绘制的描边周长一致');
+      assert.ok(geometry.alignment.every(offset => Math.abs(offset - .5) <= .25), '光段沿边框中心线移动');
+      assert.ok(Math.abs(geometry.length / geometry.duration - 95) < .1, '按实际描边长度保持匀速');
+      for (const [index, distance] of geometry.distances.entries()) {
+        const frame = await outline.evaluate(async (stroke, time) => {
+          const animation = stroke.getAnimations()[0];
+          animation.pause();
+          await animation.ready;
+          animation.currentTime = time;
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          const style = getComputedStyle(stroke);
+          return { offset: parseFloat(style.strokeDashoffset), dash: parseFloat(style.strokeDasharray) };
+        }, distance / 95 * 1000);
+        assert.ok(Math.abs(-frame.offset - distance) <= .15, '直边、圆角及接缝使用同一线性距离');
+        assert.equal(frame.dash, 24, '四边和圆角上的光段长度一致');
+        if (appearance === 'classic') {
+          await schemeCard.screenshot({ path: path.join(root, 'artifacts', 'scheme-outline-' + index + '.png') });
+        }
+      }
+      await outline.evaluate(stroke => stroke.getAnimations()[0].play());
+    }
+    await setOverviewAppearance('liquid');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal((await readOutline()).name, 'none');
+    assert.equal((await readOutline()).visibility, 'hidden');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    if (process.platform === 'win32') {
+      // Playwright emulates focus by default. Use the native window focus and visibility here.
+      const session = await page.context().newCDPSession(page);
+      await session.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+      try {
+        await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].minimize());
+        await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMinimized())).toBe(true);
+        await expect.poll(async () => (await readOutline()).playState).toBe('paused');
+        assert.equal((await readOutline()).visibility, 'hidden');
+      } finally {
+        await app.evaluate(({ BrowserWindow }) => {
+          const window = BrowserWindow.getAllWindows()[0];
+          window.restore();
+          window.focus();
+        });
+        await session.detach();
+      }
+      await page.bringToFront();
+      await expect(schemeCard).toHaveAttribute('data-play-border', '');
+    }
+    await page.getByRole('button', { name: '应用设置', exact: true }).click();
+    await expect(schemeCard).toHaveCount(0);
     await page.getByRole('button', { name: '连接概览', exact: true }).click();
     // 液态滚动模型：整页不滚动，内容在玻璃下方独立滚动，顶栏保持固定。
     assert.equal(await page.evaluate(() => window.scrollY), 0, '液态模式整页不滚动');
