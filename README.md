@@ -15,7 +15,7 @@
 [![构建状态](https://github.com/PowerT-0704/CampusLink/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/PowerT-0704/CampusLink/actions/workflows/release.yml)
 [![GitHub Stars](https://img.shields.io/github/stars/PowerT-0704/CampusLink?style=flat-square&color=e9b44c)](https://github.com/PowerT-0704/CampusLink/stargazers)
 
-[**📥 Windows v1.5.2**](https://github.com/PowerT-0704/CampusLink/releases/tag/v1.5.2) · [**macOS v1.5.0**](https://github.com/PowerT-0704/CampusLink/releases/tag/v1.5.0) · [**🌐 本地官网**](site/README.md) · [**📖 专版使用指南**](docs/usage.md) · [**💬 上游问题反馈**](https://github.com/65658dsf/CampusLink/issues) · [**百度网盘 · 历史下载**](https://pan.baidu.com/s/1dmoMOwaPIfFuN6KqfQs-FA?pwd=kmem)
+[**📥 Windows v1.5.2**](https://github.com/PowerT-0704/CampusLink/releases/tag/v1.5.2) · [**macOS v1.5.0**](https://github.com/PowerT-0704/CampusLink/releases/tag/v1.5.0) · [**🌐 项目官网**](https://w3f7.cn/campuslink/) · [**📖 专版使用指南**](docs/usage.md) · [**💬 上游问题反馈**](https://github.com/65658dsf/CampusLink/issues) · [**百度网盘 · 历史下载**](https://pan.baidu.com/s/1dmoMOwaPIfFuN6KqfQs-FA?pwd=kmem)
 
 开发者：**[PowerT-0704](https://github.com/PowerT-0704)**
 
@@ -72,7 +72,7 @@ Windows v1.5.2 通过版本页直接下载。应用内自动更新渠道继续�
 
 ## 🌐 项目官网
 
-v1.5.2 独立静态官网位于 [`site/`](site/README.md)。下载项目后可直接打开 `site/index.html`，也可在项目根目录运行以下命令预览。[历史线上展示](https://w3f7-campus-link-cdut.vercel.app/)
+访问 [岚连 Campus Link 官网](https://w3f7.cn/campuslink/) 查看产品介绍和各平台的下载入口。v1.5.2 官网源码位于 [`site/`](site/README.md)。下载项目后可直接打开 `site/index.html`，也可在项目根目录运行以下命令预览。
 
 ```powershell
 node site/preview.cjs
