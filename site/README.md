@@ -2,13 +2,9 @@
 
 独立静态官网，内容基准为 **Windows v1.5.2**，macOS 下载入口为 **v1.5.0**。面向成都理工大学宜宾校区，以默认宜宾方案和三步连接为主要路径。无需安装依赖、无需构建桌面客户端，可单独复制此目录用于静态托管。
 
-## 历史线上部署
+## 线上官网
 
-生产官网：[w3f7-campus-link-cdut.vercel.app](https://w3f7-campus-link-cdut.vercel.app/)。Vercel 项目名为 `w3f7.campus_link.cdut`；免费访问域名不接受点号或下划线，已按维护者确认使用连字符。原自动网址 `w3f7campuslinkcdut.vercel.app` 也保持可用。
-
-v1.5.0 官网通过 Vercel Drop to Deploy 上传 9 个公开静态文件：`index.html`、`styles.css`、`app.js`、`assets/` 三个资源和 `vendor/` 三个资源。未上传 `.openai`、客户端代码、测试报告、真实账号或环境文件。Vercel 显示两个域名均为 Valid Configuration / Production。
-
-当前未连接 Git 提供方，GitHub 提交不会自动部署。后续若连接本仓库，Root Directory 设为 `site`，Framework Preset 选择 `Other`，无需 Build Command，Output Directory 使用 `.`；部署内容仍应仅包含上述公开静态文件。无需环境变量和额外依赖。
+当前官网为 [岚连 Campus Link · CDUTYB 专版](https://w3f7.cn/campuslink/)，部署在个人站的 IIS 静态目录。此前 v1.5.0 的独立站点通过 Vercel Drop to Deploy 发布。
 
 ## 打开与预览
 
