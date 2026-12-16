@@ -1,0 +1,19 @@
+<Viewbox xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+  <Canvas Width="100" Height="100">
+    <Rectangle Canvas.Left="2" Canvas.Top="2" Width="96" Height="96" RadiusX="25" RadiusY="25">
+      <Rectangle.Fill>
+        <LinearGradientBrush StartPoint="0,0" EndPoint="0.85,1">
+          <GradientStop Color="#7CAAF8" Offset="0"/><GradientStop Color="#355AC1" Offset="1"/>
+        </LinearGradientBrush>
+      </Rectangle.Fill>
+    </Rectangle>
+    <Path Data="M21 75Q5 69 20 60Q4 50 21 44Q12 27 32 32Q30 16 45 26L36 72Z" Fill="#9BE1D7"/>
+    <Path Data="M18 83Q15 61 25 41Q34 23 51 27Q63 28 66 45Q89 44 89 62Q88 80 53 75L55 85Q33 89 18 83Z" Fill="#F9FFFF"/>
+    <Ellipse Canvas.Left="45" Canvas.Top="45" Width="9" Height="12" Fill="#22436F"/>
+    <Ellipse Canvas.Left="49" Canvas.Top="46" Width="3" Height="3" Fill="White"/>
+    <Ellipse Canvas.Left="77" Canvas.Top="54" Width="4" Height="4" Fill="#274573"/>
+    <Ellipse Canvas.Left="32" Canvas.Top="58" Width="14" Height="7" Fill="#FFB2A1"/>
+    <Path Data="M57 62Q64 70 71 63" Stroke="#274573" StrokeThickness="3.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+    <Path Data="M72 8Q74 20 86 22Q74 24 72 36Q70 24 58 22Q70 20 72 8Z M18 10L21 16L27 19L21 22L18 28L15 22L9 19L15 16Z" Fill="#FFE19C"/>
+  </Canvas>
+</Viewbox>

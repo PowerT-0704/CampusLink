@@ -1,0 +1,36 @@
+<Viewbox xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Stretch="Uniform">
+  <Canvas Width="214" Height="154">
+    <Canvas.Resources>
+      <Style TargetType="Path">
+        <Setter Property="Stroke" Value="#35557B"/><Setter Property="StrokeThickness" Value="2.8"/>
+        <Setter Property="StrokeLineJoin" Value="Round"/><Setter Property="StrokeStartLineCap" Value="Round"/>
+        <Setter Property="StrokeEndLineCap" Value="Round"/><Setter Property="Fill" Value="#F9FEFF"/>
+      </Style>
+    </Canvas.Resources>
+    <Ellipse Canvas.Left="11" Canvas.Top="130" Width="186" Height="15" Fill="#224468A5"/>
+    <Path Data="M40 102Q27 102 15 87Q11 85 12 99Q14 126 59 127L70 100Z"/>
+    <Path Data="M21 94Q27 83 35 98Q43 84 49 101" Fill="#8DCDCA"/>
+    <Path Data="M79 118q16-16 25 1q14 4 7 13H84Z" Fill="#D4EDEC"/>
+    <Path Data="M38 97Q21 88 39 80Q20 68 46 65L66 90Z" Fill="#8DCDCA"/>
+    <Path Data="M43 71Q35 91 40 107Q45 130 79 128Q118 127 100 78Z"/>
+    <Path Data="M67 121Q65 95 89 86Q105 97 100 115Q97 126 77 126Z" Stroke="{x:Null}" Fill="#CFEBEE"/>
+    <Path Data="M54 112Q44 117 49 132H74Q81 121 68 120"/>
+    <Path Data="M47 77Q19 65 32 56L40 52Q19 28 48 33Q42 13 62 22Q73 4 86 26L65 68Z" Fill="#8DCDCA"/>
+    <Path Data="M43 82Q33 64 44 41Q53 21 77 23Q100 23 108 48Q139 47 144 66Q151 91 112 92L95 91Q79 98 58 91Q47 88 43 82Z"/>
+    <Ellipse Canvas.Left="60" Canvas.Top="63.5" Width="20" Height="11" Fill="#FFB7A4"/>
+    <Ellipse Canvas.Left="126" Canvas.Top="57" Width="6" Height="6" Fill="#30567C"/>
+    <Ellipse Canvas.Left="76" Canvas.Top="46" Width="12" Height="16" Fill="#243F62"/>
+    <Ellipse Canvas.Left="82" Canvas.Top="49" Width="4" Height="4" Fill="White"/>
+    <Path Data="M94 72q8 11 21 2" StrokeThickness="3.6" Fill="{x:Null}"/>
+    <Path Data="M101 9Q125 5 136 26 M105 20Q119 17 125 30" Stroke="#5988DA" StrokeThickness="5" Fill="{x:Null}"/>
+    <Ellipse Canvas.Left="109" Canvas.Top="28" Width="6" Height="6" Fill="#5988DA"/>
+    <Path Data="M130 99Q152 107 170 105Q171 121 193 136Q175 148 141 138L142 127L137 137L124 129Z" Fill="#FFCB74"/>
+    <Path Data="M144 118L140 131 M153 120L155 136 M163 121L172 134" Stroke="#E5984E" StrokeThickness="2" Fill="{x:Null}"/>
+    <Path Data="M133 103L159 44Q162 38 167 42Q170 43 168 48L143 107Z" Fill="#7396E4"/>
+    <Path Data="M125 102Q128 90 139 94L164 102Q171 106 167 116Z" Fill="#638AE0"/>
+    <Path Data="M96 102Q121 109 134 94Q144 93 143 103Q133 119 107 117"/>
+    <Path Data="M65 98Q80 109 86 102Q95 104 88 113Q72 124 59 108"/>
+    <Path Data="M19 17Q20 28 30 29Q20 31 19 41Q17 31 8 29Q17 27 19 17Z M191 72Q193 88 207 89Q193 92 191 106Q189 92 175 89Q189 87 191 72Z" Fill="#F6B653" Stroke="White" StrokeThickness="1.7"/>
+    <Path Data="M178 15v13 M171.5 21.5h13 M115 126v8 M111 130h8" Stroke="#6895DA" StrokeThickness="3"/>
+  </Canvas>
+</Viewbox>
