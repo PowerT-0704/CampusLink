@@ -17,6 +17,8 @@
 
 [**📥 Windows v1.5.3**](https://github.com/PowerT-0704/CampusLink/releases/tag/v1.5.3) · [**macOS v1.5.0**](https://github.com/PowerT-0704/CampusLink/releases/tag/v1.5.0) · [**🌐 项目官网**](https://w3f7.cn/campuslink/) · [**📖 专版使用指南**](docs/usage.md) · [**💬 上游问题反馈**](https://github.com/65658dsf/CampusLink/issues) · [**百度网盘 · 历史下载**](https://pan.baidu.com/s/1dmoMOwaPIfFuN6KqfQs-FA?pwd=kmem)
 
+[**🗂️ 岚连项目档案**](archive/README.md) · [原版与液态玻璃版](archive/README.md#客户端时间线) · [v1.5.4 离线预览](archive/glass-v1.5.4/README.md) · [旧版官网](archive/site-v1.4.1/README.md) · [清理工具](https://github.com/PowerT-0704/CampusLink/tree/tools/campuslink-cleaner)
+
 开发者：**[PowerT-0704](https://github.com/PowerT-0704)**
 
 <p><sub>Windows <strong>v1.5.3</strong> · macOS <strong>v1.5.0</strong> · 默认宜宾方案 · 默认液态玻璃</sub></p>
